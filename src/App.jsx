@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
-import { get, post, getToken, setToken, setUnauthorizedHandler, getCompany, setCompany } from './api';
+import { get, post, getToken, setToken, setUnauthorizedHandler, getCompany, setCompany, getActAs, setActAs } from './api';
 import { AuthCtx } from './components/ui';
 import { ThemeToggle, formatVersion } from './lib/theme';
 import { LoginPage, ForcedChangePin } from './pages/Login';
@@ -38,7 +38,18 @@ export default function App() {
     setUnauthorizedHandler(() => { setToken(null); setMe(null); });
     loadMe();
   }, [loadMe]);
-  const logout = async () => { try { await post('/auth/logout'); } catch { /* tetap keluar */ } setToken(null); setMe(null); };
+  const logout = async () => { try { await post('/auth/logout'); } catch { /* tetap keluar */ } setActAs(null); setToken(null); setMe(null); };
+  // Fase A — switcher "Lihat sebagai" (khusus pembuat app / SUPERADMIN). Daftar user untuk diperankan.
+  const [switchList, setSwitchList] = useState(null);
+  useEffect(() => {
+    if (!me || me.user.must_change_pin || !me.canSwitch) return;
+    get('/auth/switch-users').then(setSwitchList, () => setSwitchList([]));
+  }, [me]);
+  const switchActAs = (idStr) => {
+    const realId = me?.actingAs ? me.actingAs.by.id : me?.user.id;
+    setActAs(!idStr || Number(idStr) === realId ? '' : idStr);
+    window.location.assign('/dashboard'); // muat ulang semua data dari sudut pandang itu
+  };
   // v4.0 multi-perusahaan: daftar perusahaan + yang sedang aktif (dari server, sesuai header X-Company)
   const [cos, setCos] = useState(null);
   useEffect(() => {
@@ -90,6 +101,15 @@ export default function App() {
             </label>
           </div>
           <div className="flex items-center gap-1">
+            {me.canSwitch && switchList && (
+              <label className="hidden items-center gap-1 sm:flex" title="Lihat aplikasi dari sudut pandang user lain (hanya untuk pembuat aplikasi). Semua aksi tercatat sebagai user itu.">
+                <span className="text-xs text-brand-100">👁</span>
+                <select aria-label="Lihat sebagai" className="max-w-[9rem] rounded-md border border-white/40 bg-white/15 px-1.5 py-1 text-xs font-semibold text-white [&>option]:text-slate-900" value={getActAs() || ''} onChange={(e) => switchActAs(e.target.value)}>
+                  <option value="">Diri sendiri</option>
+                  {switchList.map((u) => <option key={u.id} value={u.id}>{u.name}{u.is_superadmin ? ' ⭐' : ''}</option>)}
+                </select>
+              </label>
+            )}
             <span className="hidden px-2 text-right text-xs leading-tight text-brand-100 sm:block">
               <span className="block font-semibold text-white">{me.user.name}</span>{me.user.role_name || ROLE[me.user.role] || '-'}{me.user.is_superadmin ? ' ⭐' : ''}
             </span>
@@ -97,6 +117,12 @@ export default function App() {
             <button type="button" onClick={logout} className="rounded-md px-2 py-1 text-sm text-brand-100 transition-colors hover:bg-brand-600/50 hover:text-white">Keluar</button>
           </div>
         </header>
+        {me.actingAs && (
+          <div className="no-print flex items-center justify-between gap-2 bg-amber-400 px-4 py-1.5 text-sm font-medium text-amber-950 sm:px-6">
+            <span>👁 Mode lihat sebagai <b>{me.actingAs.name}</b> — kamu ({me.actingAs.by.name}) sedang menguji sudut pandangnya. Setiap aksi tercatat sebagai {me.actingAs.name}.</span>
+            <button type="button" onClick={() => switchActAs('')} className="shrink-0 rounded-md bg-amber-950/10 px-2 py-0.5 font-semibold hover:bg-amber-950/20">Kembali ke diri sendiri</button>
+          </div>
+        )}
         <nav className="no-print flex gap-1 overflow-x-auto border-b border-slate-200 bg-white px-2 dark:border-slate-700 dark:bg-slate-800 sm:px-6">
           {links.map(([to, label]) => (
             <NavLink key={to} to={to} className={({ isActive }) => `-mb-px whitespace-nowrap border-b-2 px-3 py-3 text-sm font-medium ${isActive

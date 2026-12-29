@@ -14,7 +14,10 @@ module.exports = function roleRoutes(pool) {
   r.get('/roles', (req, res, next) => (A.can(req.user, 'users') || A.can(req.user, 'roles') ? next() : res.status(403).json({ error: 'Anda tidak punya akses untuk aksi ini' })), async (req, res) => {
     const [roles] = await pool.query('SELECT id, name FROM roles ORDER BY id');
     const [perms] = await pool.query('SELECT role_id, perm FROM role_permissions');
-    const [counts] = await pool.query('SELECT role_id, COUNT(*) AS n FROM users WHERE role_id IS NOT NULL GROUP BY role_id');
+    // Jumlah pemakai = user dengan peran ini sebagai bawaan ATAU penugasan per-perusahaan (distinct).
+    const [counts] = await pool.query(`SELECT role_id, COUNT(DISTINCT uid) AS n FROM (
+      SELECT id AS uid, role_id FROM users WHERE role_id IS NOT NULL
+      UNION ALL SELECT user_id AS uid, role_id FROM user_company_roles) t GROUP BY role_id`);
     const permsBy = new Map();
     for (const p of perms) { if (!permsBy.has(p.role_id)) permsBy.set(p.role_id, []); permsBy.get(p.role_id).push(p.perm); }
     const cntBy = new Map(counts.map((c) => [c.role_id, c.n]));
@@ -62,8 +65,9 @@ module.exports = function roleRoutes(pool) {
     if (id === req.user.role_id) throw bad('Anda tidak bisa menghapus peran Anda sendiri');
     const [[role]] = await pool.query('SELECT name FROM roles WHERE id = ?', [id]);
     if (!role) throw new HttpError(404, 'Peran tidak ditemukan');
-    const [[{ n }]] = await pool.query('SELECT COUNT(*) AS n FROM users WHERE role_id = ?', [id]);
-    if (n) throw bad(`Masih ada ${n} user memakai peran ini. Pindahkan dulu.`);
+    const [[{ n }]] = await pool.query(
+      'SELECT (SELECT COUNT(*) FROM users WHERE role_id = ?) + (SELECT COUNT(*) FROM user_company_roles WHERE role_id = ?) AS n', [id, id]);
+    if (n) throw bad(`Masih ada ${n} penugasan user memakai peran ini. Pindahkan dulu.`);
     await pool.query('DELETE FROM roles WHERE id = ?', [id]); // role_permissions ikut terhapus (cascade)
     await log(pool, req.user, 'delete', 'role', id, { name: role.name });
     res.json({ ok: true });

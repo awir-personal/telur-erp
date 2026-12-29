@@ -3,6 +3,7 @@
 // Semua user boleh mengakses semua perusahaan (keputusan user 2026-10-29).
 const express = require('express');
 const { skey } = require('./lib');
+const { loadPerms } = require('./auth');
 
 function companyScope(pool) {
   return async (req, res, next) => {
@@ -13,6 +14,13 @@ function companyScope(pool) {
     req.company = c;
     req.cid = c.id;
     req.user.company_id = c.id; // dipakai lib.log
+    // Peran efektif PER-PERUSAHAAN: penugasan khusus perusahaan ini kalau ada, selain itu peran bawaan user.
+    const [[ucr]] = await pool.query('SELECT role_id FROM user_company_roles WHERE user_id = ? AND company_id = ?', [req.user.id, c.id]);
+    const roleId = ucr ? ucr.role_id : req.user.role_id;
+    req.user.role_id = roleId;
+    const [[rr]] = roleId ? await pool.query('SELECT name FROM roles WHERE id = ?', [roleId]) : [[]];
+    req.user.role_name = rr ? rr.name : null;
+    req.user.perms = await loadPerms(pool, roleId); // izin dinamis dari DB (tidak ada peran yang di-hardcode)
     next();
   };
 }

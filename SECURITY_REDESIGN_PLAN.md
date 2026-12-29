@@ -1,6 +1,6 @@
 # Rencana Perbaikan Keamanan + RBAC + Antrean Persetujuan
 
-Status: **Lapis 1, 2, 3 SELESAI & TERVERIFIKASI (lokal) di branch `security-rbac-approval`** — v5.0.0, belum di‑push (app live, deploy = push ke main; menunggu review user).
+Status: **Lapis 1, 2, 3 (v5.0.0) + Fase A peran per‑perusahaan & switcher (v5.1.0) SELESAI & TERVERIFIKASI (lokal) di branch `security-rbac-approval`** — belum di‑push (app live, deploy = push ke main; menunggu review user). Berikutnya: Fase B (workflow approval dokumen Penjualan) & Fase C (Master Mapping + auto‑flow APG→GTA).
 Dasar: hasil security assessment 2026‑12‑29 + keputusan user. Satu paket besar, deploy menyusul persetujuan user.
 
 ## Keputusan user (acuan, jangan ditanya ulang)
@@ -55,6 +55,23 @@ Migrasi **009_approvals**: `pending_approvals(id, company_id, type ENUM('invoice
 - Submit menahan perubahan (satu pending per invoice/jenis). Pemegang izin `approve` menyetujui → diterapkan dalam transaksi (validasi ulang total≥paid, atas nama pengaju) / menolak (alasan wajib). `server/routes/approvals.js`; inti edit/write‑off difaktorkan jadi `applyInvoiceUpdate`/`applyWriteoff` di `invoices.js`.
 - Dashboard: hitungan "menunggu persetujuan" untuk pemegang `approve`; menu `Persetujuan`; form invoice/round menampilkan status "menunggu persetujuan".
 - **Keputusan desain (perlu konfirmasi user):** yang MENYETUJUI harus pemegang izin `approve` (bawaan hanya master). **Self‑approval diizinkan** (master boleh ACC permintaannya sendiri) supaya pemilik tunggal tidak terkunci; kontrol inti tetap jalan karena admin/finance tak punya `approve`. Kalau user mau wajib "orang lain", tinggal tambah cek `requested_by <> approver`.
+
+## Fase A — Peran per‑perusahaan + switcher sudut pandang  ✅ SELESAI & TERVERIFIKASI (lokal, v5.1.0)
+Migrasi **010_user_company_roles** (idempoten): tabel `user_company_roles(user_id, company_id, role_id)` + backfill (tiap user × tiap perusahaan = peran bawaannya). `users.role_id` tetap jadi peran BAWAAN / anchor SUPERADMIN.
+- **Peran efektif di‑resolve PER‑PERUSAHAAN di `companyScope`** (setelah `req.cid` diketahui): penugasan khusus perusahaan itu kalau ada, selain itu peran bawaan. `authenticate` tak lagi memuat izin (hanya user + anchor). Jadi 1 user bisa Admin di APG, Manager di GTA.
+- Kelola User (`routes/auth.js`): `GET /users` mengembalikan `companyRoles`; create/edit menerima `roles` = `{ <company_id>: role_id }` (atau `role_id` tunggal untuk semua perusahaan); `assertCanGrant` per peran; peran bawaan = peran APG. `routes/roles.js`: hitung pemakai & larangan hapus peran kini juga memperhitungkan `user_company_roles`.
+- **Switcher "👁 Lihat sebagai"** (keputusan #6: hanya pembuat app / SUPERADMIN): header `X-Act-As: <userId>` dihormati HANYA bila pelaku sesungguhnya `is_superadmin`. `req.realUser` = pemilik sesi; `req.user` = user yang diperankan (sudut pandang + izin + audit = user itu — POV jujur). `/auth/me` → `canSwitch`, `actingAs`; `/auth/switch-users` (gate pelaku sesungguhnya). Frontend: dropdown header + banner kuning "Mode lihat sebagai …". `src/api.js` kirim `X-Act-As` dari localStorage; dibersihkan saat logout.
+- **3 user contoh** lewat `scripts/seed-demo-users.js <db>` (LOKAL saja, pengaman menolak DB dengan SUPERADMIN lain): Admin1 (admin), Manager1 (peran baru `manager` = invoice/master/note/view/approve), **Adi Syah** (master / SUPERADMIN). Diuji visual di browser: login Adi → beralih ke Admin1 → menu menyusut jadi hak admin + banner; edit user → dropdown peran per perusahaan tersimpan.
+- Verifikasi: `scratchpad/sec/s8_facea.js` **17/17** (resolve per‑perusahaan, requirePerm ikut perusahaan, switcher gate & POV, hapus peran dipakai ditolak); `npm test` 43/43; `vite build` hijau.
+
+## Keputusan user lanjutan (2026‑12‑30, acuan Fase B/C — jangan ditanya ulang)
+1. **Role dipakai bersama** antar perusahaan, hanya PENUGASANnya per‑perusahaan (sudah di Fase A).
+2. **Workflow approval dokumen (Fase B)**: Admin buat → checklist **Manager** → checklist **CEO** (validasi "uang masuk"). Edit setelah suatu langkah di‑ACC → langkah itu (dan di atasnya) **batal & harus di‑ACC ulang**; sebelum di‑ACC, Admin bebas edit; setelah CEO validasi → terkunci untuk Admin & Manager (ubah lewat CEO). Approval = **checklist oleh user sesuai perannya**.
+3. **CEO** = peran terpisah (boleh di‑rename). **Adi = master/SUPERADMIN**. Untuk 3 user contoh, master (Adi) memegang langkah CEO.
+4. Workflow **diterapkan seluas mungkin** supaya langsung bisa dites (mulai Penjualan).
+5. Notifikasi = highlight + indikator Dashboard saja (tanpa email/WA).
+6. Switcher khusus Adi (sudah di Fase A).
+7. **Auto‑flow APG→GTA (Fase C)**: penjualan APG bertanda "jual ke customer GTA" → otomatis jadi di GTA: Pembelian dari APG **dan** Penjualan ke customer hasil **Master Mapping** (mis. Angel → PT Agrinesia Raya; konsep `pairs` dari ESB Telur Template). **Harga jual GTA diinput manual.** Masuk workflow approval juga (Admin checklist → CEO).
 
 ## Uji & rilis
 - `npm test` **43/43 hijau** (termasuk: pemisahan tugas #3, alur approval #1/#2, SUPERADMIN tak bisa nonaktif). Verifikasi tambahan di `scratchpad/sec/`: `s5_rbac.js` (22 cek RBAC), `s6_decisions.js` (#4), `s7_upgrade.js` (backfill upgrade DB lama). Frontend `vite build` hijau (62 modul).

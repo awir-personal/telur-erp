@@ -41,22 +41,34 @@ async function createSession(pool, userId) {
 }
 
 // Middleware: req.user dari header "Authorization: Bearer <token>". Status user dicek ulang tiap request,
-// jadi menonaktifkan user / reset PIN langsung berlaku.
+// jadi menonaktifkan user / reset PIN langsung berlaku. Peran & izin efektif di-resolve PER-PERUSAHAAN
+// di companyScope (setelah req.cid diketahui), karena 1 user bisa beda peran tiap perusahaan.
 function authenticate(pool) {
   return async (req, res, next) => {
     const m = /^Bearer ([a-f0-9]{64})$/.exec(req.get('authorization') || '');
     if (!m) return res.status(401).json({ error: 'Silakan login' });
     const [rows] = await pool.query(
-      `SELECT u.id, u.name, u.role, u.role_id, u.is_superadmin, u.must_change_pin, r.name AS role_name
-       FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN roles r ON r.id = u.role_id
+      `SELECT u.id, u.name, u.role, u.role_id, u.is_superadmin, u.must_change_pin
+       FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ? AND s.expires_at > UTC_TIMESTAMP() AND u.active = 1`, [sha256(m[1])]);
     if (!rows.length) return res.status(401).json({ error: 'Sesi berakhir, silakan login lagi' });
-    req.user = rows[0];
-    req.user.perms = await loadPerms(pool, req.user.role_id); // izin dinamis dari DB (tidak ada peran yang di-hardcode)
+    const actor = rows[0];
     req.tokenHash = sha256(m[1]);
-    // Selama PIN sementara belum diganti, hanya boleh ganti PIN / logout / cek diri.
+    req.realUser = actor; // pelaku sesungguhnya (pemilik sesi) — selalu, untuk audit & gate switcher
+
+    // Switcher sudut pandang: HANYA SUPERADMIN (pembuat aplikasi / Adi Syah) boleh bertindak sebagai user lain,
+    // untuk menguji tampilan tiap peran. Dicek dari pelaku sesungguhnya, bukan dari user yang sedang "diperankan".
+    let effective = actor;
+    const actAs = Number(req.get('x-act-as'));
+    if (actor.is_superadmin && actAs && actAs !== actor.id) {
+      const [[t]] = await pool.query(
+        'SELECT id, name, role, role_id, is_superadmin, must_change_pin FROM users WHERE id = ? AND active = 1', [actAs]);
+      if (t) { effective = t; req.actingAsBy = { id: actor.id, name: actor.name }; }
+    }
+    req.user = effective;
+    // Selama PIN sementara belum diganti, hanya boleh ganti PIN / logout / cek diri (dilewati saat memerankan user lain).
     const allowed = ['/auth/me', '/auth/change-pin', '/auth/logout'];
-    if (req.user.must_change_pin && !allowed.includes(req.path)) return res.status(403).json({ error: 'Ganti PIN dulu', mustChangePin: true });
+    if (effective.must_change_pin && !req.actingAsBy && !allowed.includes(req.path)) return res.status(403).json({ error: 'Ganti PIN dulu', mustChangePin: true });
     next();
   };
 }

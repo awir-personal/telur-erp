@@ -372,6 +372,22 @@ const MIGRATIONS = [
       INDEX ix_pa_queue (company_id, status, type, target_id)
     )`,
   ]],
+  // Fase A — Peran per-perusahaan: 1 user bisa punya peran berbeda di tiap perusahaan (mis. Admin di APG, Manager di GTA).
+  // users.role_id tetap jadi peran BAWAAN (dipakai bila perusahaan belum punya penugasan khusus & untuk anchor SUPERADMIN).
+  ['010_user_company_roles', [
+    `CREATE TABLE IF NOT EXISTS user_company_roles (
+      user_id INT NOT NULL,
+      company_id INT NOT NULL,
+      role_id INT NOT NULL,
+      PRIMARY KEY (user_id, company_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (role_id) REFERENCES roles(id)
+    )`,
+    // Backfill idempoten: tiap user × tiap perusahaan yang sudah ada = peran bawaan user. Tetap seperti sekarang
+    // sampai master menetapkan peran berbeda per perusahaan lewat layar Kelola User.
+    `INSERT IGNORE INTO user_company_roles (user_id, company_id, role_id)
+       SELECT u.id, c.id, u.role_id FROM users u CROSS JOIN companies c WHERE u.role_id IS NOT NULL`,
+  ]],
 ];
 
 function indexExists(conn, table, name) {
