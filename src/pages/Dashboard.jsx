@@ -16,7 +16,7 @@ function Stat({ label, value, sub, to, tone = '' }) {
 }
 
 export default function Dashboard() {
-  const { user } = useAuth();
+  const { perms } = useAuth();
   const d = useLoad(() => get('/dashboard'), []);
   if (d.error) return <ErrorBox error={d.error} />;
   if (!d.data) return <p className="text-sm text-slate-500">Memuat…</p>;
@@ -26,10 +26,11 @@ export default function Dashboard() {
     x.todo.dupOpen > 0 && [`${x.todo.dupOpen} invoice ber-No Inv dobel (hasil import) belum diberi catatan`, '/penjualan'],
     x.todo.zeroPrice > 0 && [`${x.todo.zeroPrice} invoice/nota dengan harga kosong`, '/penjualan'],
     x.todo.overpaid > 0 && [`${x.todo.overpaid} invoice/nota lebih bayar`, '/penjualan'],
-    x.todo.unallocatedSale > 0 && [`Uang masuk Rp ${rp(x.todo.unallocatedSale)} belum dialokasikan ke invoice`, '/uang-masuk'],
-    x.todo.unallocatedPurchase > 0 && [`Uang keluar ke supplier Rp ${rp(x.todo.unallocatedPurchase)} belum dialokasikan`, '/uang-keluar'],
+    perms.payment && x.todo.unallocatedSale > 0 && [`Uang masuk Rp ${rp(x.todo.unallocatedSale)} belum dialokasikan ke invoice`, '/uang-masuk'],
+    perms.payment && x.todo.unallocatedPurchase > 0 && [`Uang keluar ke supplier Rp ${rp(x.todo.unallocatedPurchase)} belum dialokasikan`, '/uang-keluar'],
     x.payable.dueSoonCount > 0 && [`${x.payable.dueSoonCount} nota supplier jatuh tempo ≤ 7 hari (Rp ${rp(x.payable.dueSoon)})`, '/laporan'],
-    user.role === 'master' && (!x.lastBackupAt || (Date.now() - Date.parse(x.lastBackupAt)) / 86400000 > 7) &&
+    perms.approve && x.pendingApprovals > 0 && [`${x.pendingApprovals} permintaan menunggu persetujuan Anda`, '/persetujuan'],
+    perms.backup && (!x.lastBackupAt || (Date.now() - Date.parse(x.lastBackupAt)) / 86400000 > 7) &&
       [x.lastBackupAt ? `Backup terakhir ${tgl(x.lastBackupAt.slice(0, 10))}, sudah lebih dari 7 hari` : 'Belum pernah backup database', '/pengaturan'],
   ].filter(Boolean);
 
@@ -68,6 +69,7 @@ export default function Dashboard() {
             </table>
           )}
         </div>
+        {perms.cash && (
         <div className="card">
           <h3 className="mb-2 font-semibold">Saldo kas & bank</h3>
           <table className="w-full text-sm">
@@ -81,6 +83,7 @@ export default function Dashboard() {
           <div className="mt-2 text-xs text-slate-500">Hutang ke supplier: <b>{rp(x.payable.total)}</b></div>
           <Link to="/kas" className="mt-2 inline-block text-sm text-sky-700 underline">Buka Kas & Bank →</Link>
         </div>
+        )}
       </div>
     </div>
   );

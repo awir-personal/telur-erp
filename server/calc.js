@@ -6,6 +6,9 @@ const round2 = (x) => Math.round((Number(x) + Number.EPSILON) * 100) / 100;
 // Selisih rupiah sungguhan selalu dimunculkan dan diselesaikan user lewat tombol pembulatan.
 const EPS = 0.005;
 
+// Keputusan #2: write-off/pembulatan yang NILAI MUTLAKNYA di atas ambang ini wajib disetujui (izin 'approve').
+const WRITEOFF_APPROVAL_LIMIT = 100000;
+
 const lineTotal = (l) => round2(Number(l.qty) * Number(l.price));
 
 // adjustments: amount positif = mengurangi tagihan (retur, diskon), negatif = menambah.
@@ -94,7 +97,7 @@ function parseDate(v) {
   return null;
 }
 
-module.exports = { round2, EPS, lineTotal, summarize, addDays, daysBetween, agingBucket, AGING_BUCKETS, parseNumber, parseDate };
+module.exports = { round2, EPS, WRITEOFF_APPROVAL_LIMIT, lineTotal, summarize, addDays, daysBetween, agingBucket, AGING_BUCKETS, parseNumber, parseDate };
 
 // Tanggal hari ini menurut WIB (server Railway berjalan di UTC).
 const todayWIB = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });

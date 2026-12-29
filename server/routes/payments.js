@@ -63,20 +63,22 @@ module.exports = function paymentRoutes(pool) {
     const allocTotal = round2(allocs.reduce((s, a) => s + a.amount, 0));
     if (allocTotal - head.amount > EPS) throw bad(`Total alokasi (${allocTotal}) melebihi nominal pembayaran (${head.amount})`);
 
-    // Alokasi tidak boleh melebihi sisa invoice (tidak termasuk alokasi lama dari pembayaran ini).
-    if (allocs.length) {
-      const invs = await loadInvoices(pool, req.cid, 'i.id IN (?)', [allocs.map((a) => a.invoice_id)]);
-      const [mine] = id ? await pool.query('SELECT invoice_id, amount FROM allocations WHERE payment_id = ?', [id]) : [[]];
-      const mineM = new Map(mine.map((m) => [m.invoice_id, m.amount]));
-      for (const a of allocs) {
-        const inv = invs.find((x) => x.id === a.invoice_id);
-        if (!inv || inv.kind !== kind || inv.party_id !== party.id) throw bad('Invoice alokasi tidak cocok dengan pihak pembayaran');
-        const room = round2(inv.outstanding + (mineM.get(inv.id) || 0));
-        if (a.amount - room > EPS) throw bad(`Alokasi ke invoice ${inv.number} (${a.amount}) melebihi sisanya (${room})`);
-      }
-    }
-
     const payId = await tx(pool, async (c) => {
+      // Alokasi tidak boleh melebihi sisa invoice (tidak termasuk alokasi lama dari pembayaran ini).
+      // Kunci baris invoice (FOR UPDATE) supaya pembayaran BERSAMAAN tidak over-alokasi (balapan): request
+      // kedua menunggu sampai yang pertama commit, lalu menghitung ulang sisa yang sudah berkurang.
+      if (allocs.length) {
+        await c.query('SELECT id FROM invoices WHERE company_id = ? AND id IN (?) FOR UPDATE', [req.cid, allocs.map((a) => a.invoice_id)]);
+        const invs = await loadInvoices(c, req.cid, 'i.id IN (?)', [allocs.map((a) => a.invoice_id)]);
+        const [mine] = id ? await c.query('SELECT invoice_id, amount FROM allocations WHERE payment_id = ?', [id]) : [[]];
+        const mineM = new Map(mine.map((m) => [m.invoice_id, m.amount]));
+        for (const a of allocs) {
+          const inv = invs.find((x) => x.id === a.invoice_id);
+          if (!inv || inv.kind !== kind || inv.party_id !== party.id) throw bad('Invoice alokasi tidak cocok dengan pihak pembayaran');
+          const room = round2(inv.outstanding + (mineM.get(inv.id) || 0));
+          if (a.amount - room > EPS) throw bad(`Alokasi ke invoice ${inv.number} (${a.amount}) melebihi sisanya (${room})`);
+        }
+      }
       let pid = id;
       if (id) {
         await c.query('UPDATE payments SET ? WHERE id = ? AND company_id = ?', [head, id, req.cid]);

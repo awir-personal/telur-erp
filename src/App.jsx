@@ -11,6 +11,8 @@ import PaymentsPage from './pages/Payments';
 import ReportsPage from './pages/Reports';
 import MastersPage from './pages/Masters';
 import UsersPage from './pages/Users';
+import RolesPage from './pages/Roles';
+import ApprovalsPage from './pages/Approvals';
 import ImportPage from './pages/Import';
 import SettingsPage from './pages/Settings';
 import Dashboard from './pages/Dashboard';
@@ -55,19 +57,22 @@ export default function App() {
   const isGta = company.code === 'GTA';
 
   const p = me.perms;
-  const isMaster = me.user.role === 'master';
+  // Menu mengikuti izin (bukan peran yang di-hardcode). Penjualan/Pembelian/Laporan tetap tampil (level 'view');
+  // tab/menu keuangan & kas disaring oleh izin masing-masing.
   const links = [
     ['/dashboard', 'Dashboard'],
     ['/penjualan', 'Penjualan'],
     ['/pembelian', 'Pembelian'],
-    ['/uang-masuk', 'Uang Masuk'],
-    ['/uang-keluar', 'Uang Keluar'],
-    ['/kas', 'Kas & Bank'],
+    p.payment && ['/uang-masuk', 'Uang Masuk'],
+    p.payment && ['/uang-keluar', 'Uang Keluar'],
+    p.cash && ['/kas', 'Kas & Bank'],
     ['/laporan', 'Laporan'],
-    ['/master', 'Master'],
+    p.approve && ['/persetujuan', 'Persetujuan'],
+    p.master && ['/master', 'Master'],
     p.import && ['/import', 'Import'],
-    isMaster && ['/user', 'User'],
-    ['/pengaturan', isMaster ? 'Pengaturan' : 'Akun'],
+    p.users && ['/user', 'User'],
+    p.roles && ['/peran', 'Peran'],
+    ['/pengaturan', (p.settings || p.backup) ? 'Pengaturan' : 'Akun'],
   ].filter(Boolean);
 
   return (
@@ -86,7 +91,7 @@ export default function App() {
           </div>
           <div className="flex items-center gap-1">
             <span className="hidden px-2 text-right text-xs leading-tight text-brand-100 sm:block">
-              <span className="block font-semibold text-white">{me.user.name}</span>{ROLE[me.user.role]}
+              <span className="block font-semibold text-white">{me.user.name}</span>{me.user.role_name || ROLE[me.user.role] || '-'}{me.user.is_superadmin ? ' ⭐' : ''}
             </span>
             <ThemeToggle />
             <button type="button" onClick={logout} className="rounded-md px-2 py-1 text-sm text-brand-100 transition-colors hover:bg-brand-600/50 hover:text-white">Keluar</button>
@@ -120,6 +125,8 @@ export default function App() {
             <Route path="/master" element={<MastersPage />} />
             <Route path="/import" element={<ImportPage />} />
             <Route path="/user" element={<UsersPage />} />
+            <Route path="/peran" element={<RolesPage />} />
+            <Route path="/persetujuan" element={<ApprovalsPage />} />
             <Route path="/pengaturan" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>

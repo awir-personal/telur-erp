@@ -47,10 +47,12 @@ function authenticate(pool) {
     const m = /^Bearer ([a-f0-9]{64})$/.exec(req.get('authorization') || '');
     if (!m) return res.status(401).json({ error: 'Silakan login' });
     const [rows] = await pool.query(
-      `SELECT u.id, u.name, u.role, u.must_change_pin FROM sessions s JOIN users u ON u.id = s.user_id
+      `SELECT u.id, u.name, u.role, u.role_id, u.is_superadmin, u.must_change_pin, r.name AS role_name
+       FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN roles r ON r.id = u.role_id
        WHERE s.token_hash = ? AND s.expires_at > UTC_TIMESTAMP() AND u.active = 1`, [sha256(m[1])]);
     if (!rows.length) return res.status(401).json({ error: 'Sesi berakhir, silakan login lagi' });
     req.user = rows[0];
+    req.user.perms = await loadPerms(pool, req.user.role_id); // izin dinamis dari DB (tidak ada peran yang di-hardcode)
     req.tokenHash = sha256(m[1]);
     // Selama PIN sementara belum diganti, hanya boleh ganti PIN / logout / cek diri.
     const allowed = ['/auth/me', '/auth/change-pin', '/auth/logout'];
@@ -59,13 +61,19 @@ function authenticate(pool) {
   };
 }
 
-// Hak akses per peran. master = semua.
-const PERMS = {
-  admin: ['invoice', 'master', 'import', 'note', 'view'],
-  finance: ['payment', 'adjust', 'note', 'view', 'cash'],
-};
-const can = (user, perm) => user.role === 'master' || (PERMS[user.role] || []).includes(perm);
+// Hak akses: izin diambil dari tabel role_permissions (bisa diatur master). TIDAK ada peran yang di-hardcode;
+// "master" hanyalah peran bibit yang semua izinnya tercentang. Daftar lengkap izin yang dikenal aplikasi:
+const ALL_PERMS = ['invoice', 'master', 'import', 'payment', 'adjust', 'note', 'view', 'cash', 'users', 'roles', 'settings', 'backup', 'approve'];
+// Izin pengelolaan sensitif: tidak boleh hilang dari pemegang aktif terakhir (aturan integritas b).
+const GUARD_PERMS = ['users', 'roles'];
+
+async function loadPerms(db, roleId) {
+  if (!roleId) return new Set();
+  const [rows] = await db.query('SELECT perm FROM role_permissions WHERE role_id = ?', [roleId]);
+  return new Set(rows.map((r) => r.perm));
+}
+const can = (user, perm) => !!(user && user.perms && user.perms.has(perm));
 const requirePerm = (perm) => (req, res, next) =>
   can(req.user, perm) ? next() : res.status(403).json({ error: 'Anda tidak punya akses untuk aksi ini' });
 
-module.exports = { PIN_RE, MAX_FAILS, LOCK_MINUTES, hashPin, verifyPin, randomPin, weakPin, sha256, createSession, authenticate, can, requirePerm, PERMS };
+module.exports = { PIN_RE, MAX_FAILS, LOCK_MINUTES, hashPin, verifyPin, randomPin, weakPin, sha256, createSession, authenticate, can, requirePerm, loadPerms, ALL_PERMS, GUARD_PERMS };

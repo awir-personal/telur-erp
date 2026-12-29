@@ -1,15 +1,18 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { get, qs } from '../api';
-import { ErrorBox, PageTitle, useLoad } from '../components/ui';
+import { ErrorBox, PageTitle, useAuth, useLoad } from '../components/ui';
 import { addDays, qty, rp, tgl, today } from '../format';
 import { downloadXlsx, xlDate } from '../lib/excel';
 import { ProfitLoss, BalanceSheet, CashFlow, Journal, Ledger } from './FinanceReports';
 
-const TABS = [['piutang', 'Umur Piutang'], ['hutang', 'Umur Hutang'], ['margin', 'Margin'], ['stok', 'Info Stok'],
-  ['labarugi', 'Laba Rugi'], ['neraca', 'Neraca'], ['aruskas', 'Arus Kas'], ['jurnal', 'Jurnal'], ['bukubesar', 'Buku Besar']];
+// Tab operasional (level 'view') + tab keuangan yang butuh izin 'cash' (keputusan #4).
+const OPS_TABS = [['piutang', 'Umur Piutang'], ['hutang', 'Umur Hutang'], ['margin', 'Margin'], ['stok', 'Info Stok']];
+const FIN_TABS = [['labarugi', 'Laba Rugi'], ['neraca', 'Neraca'], ['aruskas', 'Arus Kas'], ['jurnal', 'Jurnal'], ['bukubesar', 'Buku Besar']];
 
 export default function ReportsPage() {
+  const { perms } = useAuth();
+  const TABS = perms.cash ? [...OPS_TABS, ...FIN_TABS] : OPS_TABS;
   const [tab, setTab] = useState('piutang');
   return (
     <div>

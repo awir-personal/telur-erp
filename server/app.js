@@ -12,11 +12,13 @@ function createApp(pool, opts = {}) {
   app.use(express.json({ limit: '10mb' }));
 
   app.get('/healthz', (req, res) => res.json({ ok: true }));
-  app.use('/api', publicRoutes(pool, { setupCode: opts.setupCode, loginDelayMs: opts.loginDelayMs ?? 400 }));
+  app.use('/api', publicRoutes(pool, { setupCode: opts.setupCode, loginDelayMs: opts.loginDelayMs ?? 400, loginRateLimit: opts.loginRateLimit || null }));
   app.use('/api', authenticate(pool));
   app.use('/api', companyScope(pool)); // v4.0: req.cid = perusahaan aktif (header X-Company, bawaan APG)
   app.use('/api', companyRoutes(pool));
   app.use('/api', privateRoutes(pool));
+  app.use('/api', require('./routes/roles')(pool));
+  app.use('/api', require('./routes/approvals')(pool));
   app.use('/api', require('./routes/master')(pool));
   app.use('/api', require('./routes/invoices')(pool));
   app.use('/api', require('./routes/payments')(pool));

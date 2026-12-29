@@ -15,8 +15,10 @@ export default function InvoiceDetail() {
   const [adjModal, setAdjModal] = useState(false);
   const [diffNote, setDiffNote] = useState(null);
   const [dupNote, setDupNote] = useState(null);
+  const [msg, setMsg] = useState(null);
   const a = useAction();
   const confirm = useConfirm();
+  const WRITEOFF_LIMIT = 100000; // di atas ini, pembulatan butuh persetujuan (keputusan #2)
 
   if (inv.error) return <ErrorBox error={inv.error} />;
   if (!inv.data) return <p className="text-sm text-slate-500">Memuat…</p>;
@@ -28,8 +30,13 @@ export default function InvoiceDetail() {
   const saveDupNote = () => a.run(async () => { await put(`/invoices/${id}/dup-note`, { dup_note: dNote }); setDupNote(null); reload(); });
 
   const roundIt = () => a.run(async () => {
-    if (!await confirm(`Bulatkan sisa ${rp(d.outstanding)} jadi 0? Akan dicatat sebagai penyesuaian "Pembulatan".`, { danger: false, confirmLabel: 'Bulatkan' })) return;
-    await post(`/invoices/${id}/round`, { date: today() });
+    const big = Math.abs(d.outstanding) > WRITEOFF_LIMIT;
+    const q = big
+      ? `Ajukan pembulatan sisa ${rp(d.outstanding)}? Karena di atas Rp ${rp(WRITEOFF_LIMIT)}, perubahan baru berlaku setelah disetujui.`
+      : `Bulatkan sisa ${rp(d.outstanding)} jadi 0? Akan dicatat sebagai penyesuaian "Pembulatan".`;
+    if (!await confirm(q, { danger: false, confirmLabel: big ? 'Ajukan' : 'Bulatkan' })) return;
+    const r = await post(`/invoices/${id}/round`, { date: today() });
+    if (r.pending) setMsg(r.message);
     reload();
   });
   const saveDiffNote = () => a.run(async () => { await put(`/invoices/${id}/diff-note`, { diff_note: note }); setDiffNote(null); reload(); });
@@ -58,6 +65,7 @@ export default function InvoiceDetail() {
       </>}>
         {isSale ? 'Invoice' : 'Nota beli'} {d.number} <StatusBadge status={d.status} />
       </PageTitle>
+      {msg && <div className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">⏳ {msg} <button className="ml-2 underline" onClick={() => setMsg(null)}>tutup</button></div>}
       <ErrorBox error={a.error} />
 
       <div className="grid gap-3 md:grid-cols-3">

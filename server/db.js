@@ -309,6 +309,69 @@ const MIGRATIONS = [
     addColumn('invoices', 'hh_susut', 'DECIMAL(14,3) NULL'), // terisi = invoice dihitung rumus Hari-Hari saat import
     addColumn('invoices', 'hh_disc', 'DECIMAL(15,2) NULL'), // diskon Hari-Hari (juga dicatat sebagai penyesuaian "diskon")
   ]],
+  // v5.0 — Peran & izin yang bisa diatur (RBAC). TIDAK ada peran yang di-hardcode di logika; "master" hanyalah peran
+  // bibit yang kebetulan semua izinnya tercentang. Selalu ada 1 user SUPERADMIN (tak bisa dihapus/dinonaktifkan).
+  // Izin lama (PERMS statis) dipindah ke tabel; kolom users.role lama DIBIARKAN demi aman (tidak di-drop).
+  ['008_rbac', [
+    `CREATE TABLE IF NOT EXISTS roles (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      name VARCHAR(40) NOT NULL UNIQUE,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS role_permissions (
+      role_id INT NOT NULL,
+      perm VARCHAR(40) NOT NULL,
+      PRIMARY KEY (role_id, perm),
+      FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE CASCADE
+    )`,
+    addColumn('users', 'role_id', 'INT NULL'),
+    addColumn('users', 'is_superadmin', 'TINYINT NOT NULL DEFAULT 0'),
+    addIndex('users', 'ix_user_role', '(role_id)'),
+    // Longgarkan kolom role lama (ENUM) jadi VARCHAR agar bisa memuat nama peran kustom (role_id = sumber kebenaran).
+    async (conn) => {
+      const [[c]] = await conn.query("SELECT COLUMN_TYPE t FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'role'");
+      if (c && /^enum/i.test(c.t)) await conn.query('ALTER TABLE users MODIFY COLUMN role VARCHAR(40) NULL');
+    },
+    // Peran bibit dengan id tetap (deterministik untuk seed izin & backfill).
+    `INSERT IGNORE INTO roles (id, name) VALUES (1, 'master'), (2, 'admin'), (3, 'finance')`,
+    // Nama izin SAMA dengan PERMS lama (invoice, master=master data, import, payment, adjust, note, view, cash) supaya
+    // requirePerm di seluruh route tak berubah; ditambah izin pengelolaan yang dulu di-hardcode role master.
+    // master = semua izin
+    `INSERT IGNORE INTO role_permissions (role_id, perm) VALUES
+      (1,'invoice'),(1,'master'),(1,'import'),(1,'payment'),(1,'adjust'),(1,'note'),(1,'view'),(1,'cash'),
+      (1,'users'),(1,'roles'),(1,'settings'),(1,'backup'),(1,'approve')`,
+    // admin = invoice, master data, import, catatan, lihat (sama seperti PERMS.admin lama)
+    `INSERT IGNORE INTO role_permissions (role_id, perm) VALUES
+      (2,'invoice'),(2,'master'),(2,'import'),(2,'note'),(2,'view')`,
+    // finance = pembayaran, penyesuaian, catatan, lihat, kas (sama seperti PERMS.finance lama)
+    `INSERT IGNORE INTO role_permissions (role_id, perm) VALUES
+      (3,'payment'),(3,'adjust'),(3,'note'),(3,'view'),(3,'cash')`,
+    // backfill role_id dari kolom role lama (hanya mengisi yang masih NULL)
+    `UPDATE users SET role_id = CASE role WHEN 'master' THEN 1 WHEN 'admin' THEN 2 WHEN 'finance' THEN 3 END WHERE role_id IS NULL`,
+    // SUPERADMIN = master pertama (instalasi lama). DB baru: di-set saat setup user pertama.
+    `UPDATE users SET is_superadmin = 1 WHERE role_id = 1 ORDER BY id LIMIT 1`,
+  ]],
+  // v5.1 — Antrean persetujuan (2 jenis saja): edit invoice yang sudah dibayar (keputusan #1) &
+  // write-off/pembulatan di atas ambang Rp 100.000 (keputusan #2). Perubahan ditahan sampai pemegang izin 'approve' menyetujui.
+  ['009_approvals', [
+    `CREATE TABLE IF NOT EXISTS pending_approvals (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      company_id INT NOT NULL,
+      type ENUM('invoice_edit','writeoff') NOT NULL,
+      target_id INT NOT NULL,
+      payload JSON NOT NULL,
+      summary VARCHAR(255) NULL,
+      status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+      requested_by INT NULL,
+      requested_by_name VARCHAR(60) NULL,
+      decided_by INT NULL,
+      decided_by_name VARCHAR(60) NULL,
+      decided_at DATETIME NULL,
+      note VARCHAR(255) NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX ix_pa_queue (company_id, status, type, target_id)
+    )`,
+  ]],
 ];
 
 function indexExists(conn, table, name) {

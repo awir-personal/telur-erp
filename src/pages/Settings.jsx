@@ -5,17 +5,17 @@ import { ChangePinForm } from './Login';
 import { waktu } from '../format';
 
 export default function SettingsPage() {
-  const { user } = useAuth();
-  const isMaster = user.role === 'master';
+  const { perms } = useAuth();
+  const canSettings = perms.settings; // kelola perusahaan + log
   return (
     <div className="space-y-3">
-      <PageTitle>{isMaster ? 'Pengaturan' : 'Akun'}</PageTitle>
+      <PageTitle>{canSettings || perms.backup ? 'Pengaturan' : 'Akun'}</PageTitle>
       <div className="grid gap-3 md:grid-cols-2">
         <div className="card"><h3 className="mb-2 font-semibold">Ganti PIN saya</h3><ChangePinForm /></div>
-        {isMaster && <General />}
-        {isMaster && <Backup />}
+        {canSettings && <General />}
+        {perms.backup && <Backup />}
       </div>
-      {isMaster && <Logs />}
+      {canSettings && <Logs />}
     </div>
   );
 }

@@ -137,8 +137,7 @@ module.exports = function masterRoutes(pool) {
     if (all.has('last_backup_at')) out.last_backup_at = all.get('last_backup_at');
     res.json(out);
   });
-  r.put('/settings', async (req, res) => {
-    if (req.user.role !== 'master') return res.status(403).json({ error: 'Hanya master user' });
+  r.put('/settings', requirePerm('settings'), async (req, res) => {
     const allowed = {
       company_name: (v) => reqStr(v, 'Nama perusahaan', 120), next_sale_no: (v) => String(reqNum(v, 'Nomor invoice berikutnya', { min: 1 })),
       company_address: (v) => optStr(v, 250) || '', company_phone: (v) => optStr(v, 60) || '',
@@ -151,8 +150,7 @@ module.exports = function masterRoutes(pool) {
     res.json({ ok: true });
   });
 
-  r.get('/logs', async (req, res) => {
-    if (req.user.role !== 'master') return res.status(403).json({ error: 'Hanya master user' });
+  r.get('/logs', requirePerm('settings'), async (req, res) => {
     const limit = Math.min(Number(req.query.limit) || 200, 1000);
     // log perusahaan aktif + log umum (login, user, backup) yang tidak terikat perusahaan
     const [rows] = await pool.query('SELECT * FROM activity_log WHERE company_id = ? OR company_id IS NULL ORDER BY id DESC LIMIT ?', [req.cid, limit]);

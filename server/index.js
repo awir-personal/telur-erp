@@ -9,7 +9,10 @@ const { createApp } = require('./app');
   }
   const pool = await createPool();
   await migrate(pool);
-  const app = createApp(pool, { setupCode: process.env.SETUP_CODE || null });
+  const app = createApp(pool, {
+    setupCode: process.env.SETUP_CODE || null,
+    loginRateLimit: { windowMs: 15 * 60 * 1000, max: 30 }, // maks 30 percobaan login/setup per IP tiap 15 menit
+  });
   const port = Number(process.env.PORT || 3200);
   const host = process.env.HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
   const url = `http://localhost:${port}`;

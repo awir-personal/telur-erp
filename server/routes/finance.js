@@ -15,10 +15,12 @@ const BACKUP_TABLES = ['users', 'settings', 'companies', 'parties', 'units', 'it
 module.exports = function financeRoutes(pool) {
   const r = express.Router();
   const range = (q) => ({ from: q.from || todayWIB().slice(0, 8) + '01', to: q.to || todayWIB() });
+  // Keputusan #4: laporan keuangan & kas hanya untuk pemegang izin 'cash' (master & finance), bukan admin.
+  const R = requirePerm('cash');
 
-  r.get('/coa', async (req, res) => res.json([...(await J.chartOfAccounts(pool, req.cid)).values()]));
+  r.get('/coa', R, async (req, res) => res.json([...(await J.chartOfAccounts(pool, req.cid)).values()]));
 
-  r.get('/reports/journal', async (req, res) => {
+  r.get('/reports/journal', R, async (req, res) => {
     const { from, to } = range(req.query);
     const coa = await J.chartOfAccounts(pool, req.cid);
     const entries = (await J.buildEntries(pool, req.cid, to)).filter((e) => e.date >= from);
@@ -26,7 +28,7 @@ module.exports = function financeRoutes(pool) {
   });
 
   // Neraca saldo + buku besar satu akun.
-  r.get('/reports/ledger', async (req, res) => {
+  r.get('/reports/ledger', R, async (req, res) => {
     const { from, to } = range(req.query);
     const coa = await J.chartOfAccounts(pool, req.cid);
     const entries = await J.buildEntries(pool, req.cid, to);
@@ -56,11 +58,11 @@ module.exports = function financeRoutes(pool) {
     res.json({ from, to, trial, totals: { debit: round2(trial.reduce((s, x) => s + x.debit, 0)), credit: round2(trial.reduce((s, x) => s + x.credit, 0)) }, detail });
   });
 
-  r.get('/reports/profit-loss', async (req, res) => { const { from, to } = range(req.query); res.json(await J.profitLoss(pool, req.cid, from, to)); });
-  r.get('/reports/balance-sheet', async (req, res) => res.json(await J.balanceSheet(pool, req.cid, req.query.as_of || todayWIB())));
+  r.get('/reports/profit-loss', R, async (req, res) => { const { from, to } = range(req.query); res.json(await J.profitLoss(pool, req.cid, from, to)); });
+  r.get('/reports/balance-sheet', R, async (req, res) => res.json(await J.balanceSheet(pool, req.cid, req.query.as_of || todayWIB())));
 
   // Arus kas sederhana (metode langsung) dari mutasi rekening.
-  r.get('/reports/cashflow', async (req, res) => {
+  r.get('/reports/cashflow', R, async (req, res) => {
     const { from, to } = range(req.query);
     const [accs] = await pool.query('SELECT * FROM accounts WHERE company_id = ?', [req.cid]);
     const all = await movements(pool, req.cid, { to });
@@ -91,7 +93,7 @@ module.exports = function financeRoutes(pool) {
   });
 
   // ===== Jurnal memorial (manual) =====
-  r.get('/journals', async (req, res) => {
+  r.get('/journals', R, async (req, res) => {
     const { from, to } = range(req.query);
     const [es] = await pool.query('SELECT e.*, u.name AS created_by_name FROM journal_entries e LEFT JOIN users u ON u.id = e.created_by WHERE e.company_id = ? AND e.date BETWEEN ? AND ? ORDER BY e.date, e.id', [req.cid, from, to]);
     const [ls] = es.length ? await pool.query('SELECT * FROM journal_lines WHERE entry_id IN (?) ORDER BY id', [es.map((e) => e.id)]) : [[]];
@@ -129,9 +131,8 @@ module.exports = function financeRoutes(pool) {
     res.json({ ok: true });
   });
 
-  // ===== Backup (master) =====
-  r.get('/backup', async (req, res) => {
-    if (req.user.role !== 'master') return res.status(403).json({ error: 'Hanya master user' });
+  // ===== Backup (izin 'backup') =====
+  r.get('/backup', requirePerm('backup'), async (req, res) => {
     const tables = {};
     for (const t of BACKUP_TABLES) tables[t] = (await pool.query(`SELECT * FROM \`${t}\``))[0];
     const [mig] = await pool.query('SELECT id FROM schema_migrations');

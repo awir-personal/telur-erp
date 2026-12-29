@@ -57,8 +57,8 @@ module.exports = function cashRoutes(pool) {
   const r = express.Router();
   const W = requirePerm('cash');
 
-  // ===== Rekening =====
-  r.get('/accounts', async (req, res) => res.json((await pool.query('SELECT * FROM accounts WHERE company_id = ? ORDER BY active DESC, sort_order, id', [req.cid]))[0]));
+  // ===== Rekening ===== (baca pun butuh izin 'cash' — keputusan #4)
+  r.get('/accounts', W, async (req, res) => res.json((await pool.query('SELECT * FROM accounts WHERE company_id = ? ORDER BY active DESC, sort_order, id', [req.cid]))[0]));
   const accBody = (b) => ({
     name: reqStr(b.name, 'Nama rekening', 80), type: b.type === 'bank' ? 'bank' : 'kas',
     bank: b.type === 'bank' ? optStr(b.bank, 30) : null, account_no: optStr(b.account_no, 40),
@@ -82,7 +82,7 @@ module.exports = function cashRoutes(pool) {
   });
 
   // ===== Kategori =====
-  r.get('/cash/categories', async (req, res) => res.json((await pool.query('SELECT * FROM cash_categories ORDER BY kind, active DESC, name'))[0]));
+  r.get('/cash/categories', W, async (req, res) => res.json((await pool.query('SELECT * FROM cash_categories ORDER BY kind, active DESC, name'))[0]));
   r.post('/cash/categories', W, async (req, res) => {
     if (!['biaya', 'pemasukan', 'modal', 'prive'].includes(req.body.kind)) throw bad('Jenis kategori tidak valid');
     const c = { kind: req.body.kind, name: reqStr(req.body.name, 'Nama kategori', 80) };
@@ -97,7 +97,7 @@ module.exports = function cashRoutes(pool) {
   });
 
   // ===== Saldo semua rekening =====
-  r.get('/cash/balances', async (req, res) => {
+  r.get('/cash/balances', W, async (req, res) => {
     const asOf = req.query.as_of || todayWIB();
     const [accs] = await pool.query('SELECT * FROM accounts WHERE company_id = ? ORDER BY active DESC, sort_order, id', [req.cid]);
     const moves = await movements(pool, req.cid, { to: asOf });
@@ -108,7 +108,7 @@ module.exports = function cashRoutes(pool) {
   });
 
   // ===== Buku rekening (mutasi + saldo berjalan) =====
-  r.get('/cash/ledger', async (req, res) => {
+  r.get('/cash/ledger', W, async (req, res) => {
     const [[acc]] = await pool.query('SELECT * FROM accounts WHERE id = ? AND company_id = ?', [req.query.account_id, req.cid]);
     if (!acc) throw new HttpError(404, 'Rekening tidak ditemukan');
     const to = req.query.to || todayWIB();
@@ -132,7 +132,7 @@ module.exports = function cashRoutes(pool) {
   });
 
   // ===== Transaksi kas =====
-  r.get('/cash/txns', async (req, res) => {
+  r.get('/cash/txns', W, async (req, res) => {
     const where = ['c.company_id = ?'];
     const p = [req.cid];
     if (req.query.from) { where.push('c.date >= ?'); p.push(req.query.from); }

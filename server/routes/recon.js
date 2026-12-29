@@ -96,7 +96,7 @@ module.exports = function reconRoutes(pool) {
     res.json({ matched: await autoMatch(req.cid, a.id) });
   });
 
-  r.get('/recon/lines', async (req, res) => {
+  r.get('/recon/lines', W, async (req, res) => {
     const a = await account(req, req.query.account_id);
     const where = ['l.account_id = ?'];
     const p = [a.id];
@@ -110,7 +110,7 @@ module.exports = function reconRoutes(pool) {
   });
 
   // Ringkasan: saldo menurut bank vs menurut sistem pada tanggal mutasi terakhir.
-  r.get('/recon/summary', async (req, res) => {
+  r.get('/recon/summary', W, async (req, res) => {
     const a = await account(req, req.query.account_id);
     const [[last]] = await pool.query('SELECT date, balance FROM bank_lines WHERE account_id = ? AND balance IS NOT NULL ORDER BY date DESC, id DESC LIMIT 1', [a.id]);
     const [[range]] = await pool.query('SELECT MIN(date) AS first, MAX(date) AS last FROM bank_lines WHERE account_id = ?', [a.id]);
@@ -128,7 +128,7 @@ module.exports = function reconRoutes(pool) {
     });
   });
 
-  r.get('/recon/candidates', async (req, res) => {
+  r.get('/recon/candidates', W, async (req, res) => {
     const l = await lineOf(req, req.query.line_id);
     const items = (await systemItems(req.cid, l.account_id)).filter((i) => !i.lineId && Math.abs(daysBetween(i.date, l.date)) <= CAND_DAYS);
     const exact = items.filter((i) => Math.abs(i.amount - Number(l.amount)) < 0.005);
@@ -196,7 +196,7 @@ module.exports = function reconRoutes(pool) {
     res.json({ deleted: del.affectedRows });
   });
 
-  r.get('/recon/batches', async (req, res) => {
+  r.get('/recon/batches', W, async (req, res) => {
     await account(req, req.query.account_id);
     const [rows] = await pool.query(`SELECT batch, COUNT(*) AS n, MIN(date) AS first, MAX(date) AS last, SUM(status = 'matched') AS matched
       FROM bank_lines WHERE account_id = ? GROUP BY batch ORDER BY MIN(id) DESC`, [req.query.account_id]);

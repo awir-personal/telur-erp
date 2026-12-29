@@ -1,10 +1,12 @@
 const express = require('express');
 const { requirePerm } = require('../auth');
-const { addDays, round2, todayWIB } = require('../calc');
+const { addDays, round2, todayWIB, lineTotal, EPS, WRITEOFF_APPROVAL_LIMIT } = require('../calc');
 const { bad, log, skey, tx, reqDate, reqNum, optStr, loadInvoices, HttpError } = require('../lib');
+const AP = require('../approvalsLib');
 
 const KIND = { sale: { party: 'customer', setting: 'next_sale_no', prefix: '' }, purchase: { party: 'supplier', setting: 'next_purchase_no', prefix: 'PB-' } };
 const ADJ_TYPES = ['retur', 'susut', 'pembulatan', 'diskon', 'lainnya'];
+const lineSum = (lines) => round2(lines.reduce((s, l) => s + lineTotal(l), 0)); // total invoice = jumlah baris (penyesuaian terpisah)
 
 // Nomor otomatis dari settings (per perusahaan); melompati nomor yang sudah dipakai di perusahaan itu.
 async function nextNumber(conn, cid, kind) {
@@ -58,6 +60,38 @@ async function getInvoice(db, cid, id) {
   return inv;
 }
 
+// Terapkan perubahan head + baris sebuah invoice (dipakai jalur edit langsung & saat approval disetujui).
+// Semua lewat satu fungsi supaya aturan sama. `actor` = {id, name} yang dikreditkan (updated_by).
+async function applyInvoiceUpdate(c, cid, actor, id, b) {
+  const before = await getInvoice(c, cid, id);
+  const kind = before.kind;
+  const date = reqDate(b.date);
+  const party = await getParty(c, cid, kind, b.party_id);
+  const due = b.due_date ? reqDate(b.due_date, 'Jatuh tempo') : addDays(date, party.term_days);
+  const lines = cleanLines(kind, b.lines);
+  // Keputusan #1: total baru tidak boleh kurang dari yang sudah dibayar.
+  if (lineSum(lines) + EPS < before.paid) throw bad(`Total baru (Rp ${lineSum(lines)}) tidak boleh kurang dari yang sudah dibayar (Rp ${before.paid})`);
+  const head = { date, party_id: party.id, due_date: due, po_ref: optStr(b.po_ref, 120), notes: optStr(b.notes, 2000), updated_by: actor.id };
+  let number = optStr(b.number, 40);
+  if (number && number !== before.number) {
+    const [[dup]] = await c.query('SELECT id FROM invoices WHERE company_id = ? AND kind = ? AND number = ? AND id <> ?', [cid, kind, number, id]);
+    if (dup) throw bad(`Nomor ${number} sudah dipakai`);
+    await bumpCounter(c, cid, kind, number);
+  }
+  await c.query('UPDATE invoices SET ? WHERE id = ? AND company_id = ?', [{ ...head, ...(number ? { number } : {}) }, id, cid]);
+  await c.query('DELETE FROM invoice_lines WHERE invoice_id = ?', [id]);
+  await c.query('INSERT INTO invoice_lines (invoice_id, item_id, unit_id, qty, price, cost_price, note, sort) VALUES ?',
+    [lines.map((l) => [id, l.item_id, l.unit_id, l.qty, l.price, l.cost_price, l.note, l.sort])]);
+  return before;
+}
+
+// Terapkan write-off/pembulatan (penyesuaian jenis 'pembulatan') saat approval disetujui.
+async function applyWriteoff(c, cid, actor, id, payload) {
+  const inv = await getInvoice(c, cid, id);
+  await c.query('INSERT INTO adjustments SET ?', [{ invoice_id: id, created_by: actor.id, date: payload.date, type: 'pembulatan', amount: round2(payload.amount), qty: null, note: payload.note }]);
+  await log(c, actor, 'adjust', `invoice_${inv.kind}`, id, { type: 'pembulatan', amount: round2(payload.amount), note: payload.note, viaApproval: true });
+}
+
 module.exports = function invoiceRoutes(pool) {
   const r = express.Router();
 
@@ -97,33 +131,40 @@ module.exports = function invoiceRoutes(pool) {
 
   async function save(req, res, id) {
     const b = req.body;
-    const kind = id ? (await getInvoice(pool, req.cid, id)).kind : b.kind;
-    if (!KIND[kind]) throw bad('Jenis invoice tidak valid');
-    const date = reqDate(b.date);
-    const party = await getParty(pool, req.cid, kind, b.party_id);
-    const due = b.due_date ? reqDate(b.due_date, 'Jatuh tempo') : addDays(date, party.term_days);
-    const lines = cleanLines(kind, b.lines);
-    const head = { date, party_id: party.id, due_date: due, po_ref: optStr(b.po_ref, 120), notes: optStr(b.notes, 2000), updated_by: req.user.id };
     const before = id ? await getInvoice(pool, req.cid, id) : null;
+    const kind = id ? before.kind : b.kind;
+    if (!KIND[kind]) throw bad('Jenis invoice tidak valid');
+    // Validasi dasar lebih dulu (payload yang diantrekan harus sudah sah).
+    reqDate(b.date);
+    await getParty(pool, req.cid, kind, b.party_id);
+    const lines = cleanLines(kind, b.lines);
+
+    // Keputusan #1: edit invoice yang SUDAH ada pembayaran tidak langsung berlaku —
+    // total baru ≥ terbayar, lalu ditahan di antrean sampai disetujui pemegang izin 'approve'.
+    if (id && before.paid > EPS) {
+      if (lineSum(lines) + EPS < before.paid) throw bad(`Total baru (Rp ${lineSum(lines)}) tidak boleh kurang dari yang sudah dibayar (Rp ${before.paid})`);
+      if (await AP.pendingFor(pool, req.cid, 'invoice_edit', id)) throw bad('Sudah ada permintaan edit untuk invoice ini yang menunggu persetujuan');
+      const approvalId = await AP.enqueue(pool, req.cid, req.user, 'invoice_edit', id, b, `Edit invoice ${before.number}: total Rp ${before.total} → Rp ${lineSum(lines)}`);
+      await log(pool, req.user, 'request_edit', `invoice_${kind}`, id, { number: before.number, totalBefore: before.total, totalAfter: lineSum(lines), approvalId });
+      return res.json({ pending: true, approvalId, message: 'Invoice sudah dibayar — perubahan menunggu persetujuan.' });
+    }
+
     const newId = await tx(pool, async (c) => {
+      if (id) { await applyInvoiceUpdate(c, req.cid, req.user, id, b); return id; }
+      const date = reqDate(b.date);
+      const party = await getParty(c, req.cid, kind, b.party_id);
+      const due = b.due_date ? reqDate(b.due_date, 'Jatuh tempo') : addDays(date, party.term_days);
+      const head = { date, party_id: party.id, due_date: due, po_ref: optStr(b.po_ref, 120), notes: optStr(b.notes, 2000), updated_by: req.user.id };
       let number = optStr(b.number, 40);
-      // nomor dicek dobel hanya kalau baru / diganti: invoice hasil import yang memang bernomor dobel (v3.3) tetap bisa diedit
-      if (number && number !== before?.number) {
-        const [[dup]] = await c.query('SELECT id FROM invoices WHERE company_id = ? AND kind = ? AND number = ? AND id <> ?', [req.cid, kind, number, id || 0]);
+      if (number) {
+        const [[dup]] = await c.query('SELECT id FROM invoices WHERE company_id = ? AND kind = ? AND number = ?', [req.cid, kind, number]);
         if (dup) throw bad(`Nomor ${number} sudah dipakai`);
         await bumpCounter(c, req.cid, kind, number);
-      } else if (!id) number = await nextNumber(c, req.cid, kind);
-      let invId = id;
-      if (id) {
-        await c.query('UPDATE invoices SET ? WHERE id = ? AND company_id = ?', [{ ...head, ...(number ? { number } : {}) }, id, req.cid]);
-        await c.query('DELETE FROM invoice_lines WHERE invoice_id = ?', [id]);
-      } else {
-        const [ins] = await c.query('INSERT INTO invoices SET ?', [{ ...head, kind, number, company_id: req.cid, created_by: req.user.id }]);
-        invId = ins.insertId;
-      }
+      } else number = await nextNumber(c, req.cid, kind);
+      const [ins] = await c.query('INSERT INTO invoices SET ?', [{ ...head, kind, number, company_id: req.cid, created_by: req.user.id }]);
       await c.query('INSERT INTO invoice_lines (invoice_id, item_id, unit_id, qty, price, cost_price, note, sort) VALUES ?',
-        [lines.map((l) => [invId, l.item_id, l.unit_id, l.qty, l.price, l.cost_price, l.note, l.sort])]);
-      return invId;
+        [lines.map((l) => [ins.insertId, l.item_id, l.unit_id, l.qty, l.price, l.cost_price, l.note, l.sort])]);
+      return ins.insertId;
     });
     const after = await getInvoice(pool, req.cid, newId);
     await log(pool, req.user, id ? 'update' : 'create', `invoice_${kind}`, newId, id
@@ -181,11 +222,20 @@ module.exports = function invoiceRoutes(pool) {
   });
 
   // Tombol pembulatan: menutup sisa (kurang atau lebih bayar) sebesar sisa saat ini.
+  // Keputusan #2: kalau nilainya di atas ambang (Rp 100.000) wajib lewat antrean persetujuan.
   r.post('/invoices/:id/round', requirePerm('adjust'), async (req, res) => {
     const inv = await getInvoice(pool, req.cid, req.params.id);
     if (inv.outstanding === 0) throw bad('Tidak ada selisih');
-    const note = optStr(req.body.note) || `Pembulatan sisa ${inv.outstanding}`;
-    const id = await addAdjustment(req, inv, { date: req.body.date ? reqDate(req.body.date) : todayWIB(), type: 'pembulatan', amount: inv.outstanding, qty: null, note });
+    const amount = inv.outstanding;
+    const date = req.body.date ? reqDate(req.body.date) : todayWIB();
+    const note = optStr(req.body.note) || `Pembulatan sisa ${amount}`;
+    if (Math.abs(amount) > WRITEOFF_APPROVAL_LIMIT) {
+      if (await AP.pendingFor(pool, req.cid, 'writeoff', inv.id)) throw bad('Sudah ada permintaan pembulatan untuk invoice ini yang menunggu persetujuan');
+      const approvalId = await AP.enqueue(pool, req.cid, req.user, 'writeoff', inv.id, { date, note, amount }, `Pembulatan/write-off invoice ${inv.number}: Rp ${amount}`);
+      await log(pool, req.user, 'request_writeoff', `invoice_${inv.kind}`, inv.id, { amount, note, approvalId });
+      return res.json({ pending: true, approvalId, message: `Write-off Rp ${amount} melebihi ambang Rp ${WRITEOFF_APPROVAL_LIMIT} — menunggu persetujuan.` });
+    }
+    const id = await addAdjustment(req, inv, { date, type: 'pembulatan', amount, qty: null, note });
     res.json({ id });
   });
 
@@ -213,3 +263,6 @@ module.exports = function invoiceRoutes(pool) {
 
 module.exports.nextNumber = nextNumber;
 module.exports.bumpCounter = bumpCounter;
+module.exports.applyInvoiceUpdate = applyInvoiceUpdate;
+module.exports.applyWriteoff = applyWriteoff;
+module.exports.getInvoice = getInvoice;

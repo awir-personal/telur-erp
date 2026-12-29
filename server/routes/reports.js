@@ -1,5 +1,5 @@
 const express = require('express');
-const { requirePerm } = require('../auth');
+const { requirePerm, can } = require('../auth');
 const { round2, agingBucket, AGING_BUCKETS, addDays, todayWIB, EPS, lineTotal } = require('../calc');
 const { bad, log, tx, loadInvoices } = require('../lib');
 const { parseSheet } = require('../importer');
@@ -209,7 +209,12 @@ module.exports = function reportRoutes(pool) {
       // Pembayaran (kolom Nominal) baris itu: dialokasikan ke invoice barisnya dulu, sisanya ke invoice lain
       // bernomor SAMA & customer sama (mis. 3860: Nominal di baris ke-2 membayar baris ke-1 juga). Angka sheet
       // tidak diubah; sisa yang tetap tak teralokasi jadi "uang masuk belum dialokasikan".
+      // Pemisahan tugas (keputusan #3): pembayaran HANYA dibuat bila pengimpor punya izin 'payment'.
+      // Tanpa izin itu, invoice tetap masuk tapi Nominal diabaikan — biar finance yang mencatat pembayaran.
+      let paymentsSkipped = 0;
+      const mayPay = can(req.user, 'payment');
       for (const d of done) {
+        if (!mayPay) { paymentsSkipped += d.inv.payments.length; continue; }
         const targets = [d, ...done.filter((o) => o !== d && o.inv.number === d.inv.number && o.partyId === d.partyId)];
         for (const pay of d.inv.payments) {
           const [pi] = await c.query('INSERT INTO payments SET ?', [{ company_id: req.cid, kind: 'sale', date: pay.date, party_id: d.partyId, method: pay.method, amount: pay.amount, notes: pay.note, created_by: req.user.id }]);
@@ -223,9 +228,10 @@ module.exports = function reportRoutes(pool) {
           }
         }
       }
-      return { imported, skipped, created };
+      return { imported, skipped, created, paymentsSkipped };
     });
-    await log(pool, req.user, 'import', 'invoice_sale', null, { count: result.imported.length, skipped: result.skipped, created: result.created });
+    if (result.paymentsSkipped) result.skipped.push(`${result.paymentsSkipped} pembayaran dari kolom Nominal TIDAK dibuat — Anda tidak punya izin pembayaran. Mintalah finance mencatatnya.`);
+    await log(pool, req.user, 'import', 'invoice_sale', null, { count: result.imported.length, skipped: result.skipped, created: result.created, paymentsSkipped: result.paymentsSkipped });
     res.json(result);
   });
 

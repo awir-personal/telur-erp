@@ -2,6 +2,7 @@
 const express = require('express');
 const { round2, todayWIB, addDays, daysBetween } = require('../calc');
 const { loadInvoices } = require('../lib');
+const { can } = require('../auth');
 const { movements, balanceOf } = require('./cash');
 
 const sum = (rows, f) => round2(rows.reduce((s, x) => s + f(x), 0));
@@ -36,6 +37,10 @@ module.exports = function dashboardRoutes(pool) {
     const [accs] = await pool.query('SELECT * FROM accounts WHERE active = 1 AND company_id = ? ORDER BY sort_order, id', [req.cid]);
     const moves = await movements(pool, req.cid, { to: today });
     const [[setting]] = await pool.query("SELECT v FROM settings WHERE k = 'last_backup_at'");
+    // Antrean persetujuan hanya relevan untuk pemegang izin 'approve'.
+    const [[pa]] = can(req.user, 'approve')
+      ? await pool.query("SELECT COUNT(*) AS n FROM pending_approvals WHERE company_id = ? AND status = 'pending'", [req.cid])
+      : [[{ n: 0 }]];
 
     res.json({
       today,
@@ -61,7 +66,9 @@ module.exports = function dashboardRoutes(pool) {
         unallocatedPurchase: round2(unalloc.find((u) => u.kind === 'purchase')?.amt || 0),
       },
       topOverdue: [...byParty.values()].sort((a, b) => b.amount - a.amount).slice(0, 5),
-      cash: accs.map((a) => ({ id: a.id, name: a.name, type: a.type, ...balanceOf(a, moves, today) })),
+      // Keputusan #4: saldo kas hanya untuk pemegang izin 'cash' (master & finance).
+      cash: can(req.user, 'cash') ? accs.map((a) => ({ id: a.id, name: a.name, type: a.type, ...balanceOf(a, moves, today) })) : [],
+      pendingApprovals: pa.n,
       lastBackupAt: setting?.v || null,
     });
   });
