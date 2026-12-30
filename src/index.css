@@ -32,11 +32,13 @@ body {
 .dark .bg-red-50, .dark .bg-red-100 { background-color: rgb(127 29 29 / 0.35); }
 .dark .bg-amber-50, .dark .bg-amber-100, .dark .bg-orange-50 { background-color: rgb(120 53 15 / 0.35); }
 .dark .bg-green-50, .dark .bg-green-100 { background-color: rgb(20 83 45 / 0.35); }
+.dark .bg-emerald-50 { background-color: rgb(6 78 59 / 0.35); } /* baris input baru (dulu tak ada override → total tak terbaca di mode gelap) */
 .dark .bg-purple-50, .dark .bg-purple-100 { background-color: rgb(88 28 135 / 0.35); }
 .dark .bg-sky-50 { background-color: rgb(12 74 110 / 0.35); }
 .dark .text-red-700, .dark .text-red-600 { color: rgb(248 113 113); }
 .dark .text-amber-700, .dark .text-amber-800 { color: rgb(252 211 77); }
 .dark .text-green-700, .dark .text-green-800 { color: rgb(74 222 128); }
+.dark .text-emerald-700 { color: rgb(110 231 183); } /* warna nilai Total (kolom uang) di mode gelap */
 .dark .text-purple-800 { color: rgb(216 180 254); }
 .dark .text-sky-700, .dark .text-sky-800 { color: rgb(125 211 252); }
 .dark .hover\:bg-sky-50:hover { background-color: rgb(12 74 110 / 0.5); }

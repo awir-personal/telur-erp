@@ -199,6 +199,8 @@ export default function InvoicesPage({ kind }) {
       </div>
       <ErrorBox error={list.error || items.error || parties.error} />
       <datalist id={`party-${kind}`}>{(parties.data || []).map((p) => <option key={p.id} value={p.name} />)}</datalist>
+      {/* Lembar kerja memakai lebar penuh jendela (keluar dari batas tengah max-w halaman) supaya lebih banyak kolom barang muat tanpa geser. */}
+      <div className="mx-[calc(50%-50vw)] w-screen px-3 sm:px-6">
       <div className="overflow-x-auto rounded border border-slate-300 bg-white">
         <table className="sheet w-full border-collapse">
           <thead className="sticky top-0">
@@ -221,7 +223,7 @@ export default function InvoicesPage({ kind }) {
                   <td key={c.id + 'q'} className="p-0"><NumInput value={v.qty ?? ''} onChange={(x) => setNwCell(c.id, { qty: x })} className="h-8 w-full min-w-[52px]" placeholder={c.unit_name} /></td>,
                   <td key={c.id + 'h'} className="p-0"><NumInput value={v.price ?? ''} onChange={(x) => setNwCell(c.id, { price: x })} className="h-8 w-full min-w-[72px]" placeholder="Harga" /></td>,
                 ]; })}
-                <td className="text-right font-semibold">{newTotal ? rp(newTotal) : ''}</td>
+                <td className="text-right font-semibold text-emerald-700">{newTotal ? rp(newTotal) : ''}</td>
                 <td colSpan={4} className="px-2 text-[11px]">{newErr ? <span className="text-red-600">{newErr}</span> : <span className="text-slate-400">Isi lalu Simpan →</span>}</td>
                 <td className="text-center"><button className="btn-primary px-2 py-0.5 text-xs" disabled={newSaving} onClick={saveNew} title="Simpan invoice baru">{newSaving ? '…' : '✓'}</button></td>
               </tr>
@@ -247,7 +249,7 @@ export default function InvoicesPage({ kind }) {
                       <td key={c.id + 'h'} className="p-0" onBlur={cellBlur(r, c, key)}><NumInput data-cell={key} value={d.price} onChange={(x) => setDraftCell(r.id, c.id, { price: x })} onKeyDown={cellKey(r, c)} className="h-8 w-full min-w-[72px]" /></td>,
                     ];
                   })}
-                  <td className="text-right font-semibold">{rp(r.total)}</td>
+                  <td className="text-right font-semibold text-emerald-700">{rp(r.total)}</td>
                   <td>{tgl(r.last_paid)}</td>
                   <td className="text-right">{rp(r.paid || '')}</td>
                   <td className={`text-right ${r.outstanding ? 'font-semibold' : ''}`}>{rp(r.outstanding || '')}</td>
@@ -267,11 +269,12 @@ export default function InvoicesPage({ kind }) {
                   const units = [...new Set(ls.map((l) => l.unit_name))];
                   return [<td key={c.id + 'q'} className="text-right">{ls.length ? (units.length === 1 ? qty(ls.reduce((s, l) => s + l.qty, 0)) : 'campur') : ''}</td>, <td key={c.id + 'h'} />];
                 })}
-                <td className="text-right">{rp(sum('total'))}</td><td /><td className="text-right">{rp(sum('paid'))}</td><td className="text-right">{rp(sum('outstanding'))}</td><td colSpan={3} />
+                <td className="text-right text-emerald-700">{rp(sum('total'))}</td><td /><td className="text-right">{rp(sum('paid'))}</td><td className="text-right">{rp(sum('outstanding'))}</td><td colSpan={3} />
               </tr>
             </tfoot>
           )}
         </table>
+      </div>
       </div>
       <p className="mt-2 text-xs text-slate-500">Isi langsung di sel (Tanggal, jumlah &amp; Harga) seperti Excel — tersimpan saat pindah sel / Enter; ketik <b>0</b> pada jumlah untuk membuang barang dari invoice. Baris paling atas = buat invoice baru. 👁 = buka detail / cetak / pembayaran / retur. Centang <b>ACC Mgr</b> / <b>ACC CEO</b> untuk menyetujui (hanya yang berwenang; CEO setelah Manager). Sel "campur" (beberapa harga/satuan) &amp; dokumen terkunci/ter-ACC hanya bisa diubah lewat 👁 detail. Warna baris: hijau = lunas, kuning = sebagian, ungu = lebih bayar. ⚠ = selisih / No Inv dobel / harga kosong.</p>
     </div>
