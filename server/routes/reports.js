@@ -4,7 +4,6 @@ const { round2, agingBucket, AGING_BUCKETS, addDays, todayWIB, EPS, lineTotal } 
 const { bad, log, tx, loadInvoices } = require('../lib');
 const { parseSheet } = require('../importer');
 const { isDefaultBranch, norm } = require('../hariHari');
-const { bumpCounter } = require('./invoices');
 
 module.exports = function reportRoutes(pool) {
   const r = express.Router();
@@ -203,7 +202,6 @@ module.exports = function reportRoutes(pool) {
           }]);
         }
         done.push({ inv, id: ins.insertId, partyId: p.id, room: inv.computedTotal });
-        await bumpCounter(c, req.cid, 'sale', inv.number);
         imported.push(label);
       }
       // Pembayaran (kolom Nominal) baris itu: dialokasikan ke invoice barisnya dulu, sisanya ke invoice lain

@@ -134,17 +134,16 @@ test('master data + hak akses per peran', async () => {
   assert.deepEqual(sug, { price: 28500, source: 'master' });
 });
 
-test('invoice penjualan: nomor otomatis, jatuh tempo dari termin, finance tidak bisa buat', async () => {
-  await ok(call('PUT', '/settings', { next_sale_no: 5000 }, S.master));
+test('invoice penjualan: nomor otomatis (tertinggi + 1), jatuh tempo dari termin, finance tidak bisa buat', async () => {
   const body = { kind: 'sale', date: '2099-01-10', party_id: S.cust, lines: [{ item_id: S.curah, unit_id: S.kg, qty: 100.8, price: 29000, cost_price: 27000 }] };
   assert.equal((await call('POST', '/invoices', body, S.fin)).status, 403);
-  const a = await ok(call('POST', '/invoices', body, S.admin));
+  const a = await ok(call('POST', '/invoices', { ...body, number: '5000' }, S.admin)); // nomor awal diketik manual (tak ada lagi setting "nomor berikutnya")
   assert.equal(a.number, '5000');
   const b = await ok(call('POST', '/invoices', { ...body, lines: [{ item_id: S.putih, unit_id: S.ikat, qty: 2, price: 420000 }] }, S.admin));
   assert.equal(b.number, '5001');
   const manual = await ok(call('POST', '/invoices', { ...body, number: '5010' }, S.admin));
   assert.equal(manual.number, '5010');
-  assert.equal((await ok(call('POST', '/invoices', body, S.admin))).number, '5011'); // penghitung ikut maju
+  assert.equal((await ok(call('POST', '/invoices', body, S.admin))).number, '5011'); // otomatis = tertinggi (5010) + 1
   assert.equal((await call('POST', '/invoices', { ...body, number: '5000' }, S.admin)).status, 400); // dobel
   assert.equal((await call('POST', '/invoices', { ...body, party_id: S.supp }, S.admin)).status, 400); // supplier bukan customer
   assert.equal((await call('POST', '/invoices', { ...body, lines: [] }, S.admin)).status, 400);
@@ -287,9 +286,6 @@ test('import sheet contoh: preview, commit, selisih 3860 muncul & bisa dijustifi
   assert.equal(after.diffOpen, false);
   assert.equal(after.outstanding, 9073113 - (10933000 - 2160000)); // = 300.113, sama seperti saat masih digabung
 
-  const s = await ok(call('GET', '/settings', null, S.fin));
-  assert.ok(Number(s.next_sale_no) >= 5012);
-
   // Nominal di sheet lebih besar dari invoice → sisanya jadi saldo belum dialokasi, bukan lebih bayar.
   const over = [sample[0], sample[1], ['5-Jan-99', 'X99', 'Lebih Bayar 2099', '10', '1.000', ...Array(10).fill(''), '10.000', '5-Jan-99', '15.000,00', 'Cash']];
   await ok(call('POST', '/import/commit', { rows: over }, S.master));
@@ -410,10 +406,19 @@ test('Workflow #2: write-off > Rp100.000 butuh CEO; ≤ ambang cukup adjust; dok
   assert.equal((await ok(call('GET', `/invoices/${lk.id}`, null, S.fin))).outstanding, 0);
 });
 
-test('nomor otomatis melompati nomor yang sudah terpakai', async () => {
-  await ok(call('PUT', '/settings', { next_sale_no: 5000 }, S.master)); // 5000, 5001 sudah ada
-  const r = await ok(call('POST', '/invoices', { kind: 'sale', date: '2099-02-01', party_id: S.cust, lines: [{ item_id: S.curah, unit_id: S.kg, qty: 1, price: 1 }] }, S.admin));
-  assert.equal(r.number, '5002');
+test('nomor otomatis = tertinggi + 1; nomor invoice yang DIHAPUS bebas dipakai lagi', async () => {
+  const body = { kind: 'sale', date: '2099-02-01', party_id: S.cust, lines: [{ item_id: S.curah, unit_id: S.kg, qty: 1, price: 1 }] };
+  // titik tertinggi dipatok lewat nomor manual besar supaya lepas dari data uji sebelumnya
+  const hi = await ok(call('POST', '/invoices', { ...body, number: '90000' }, S.admin));
+  const n1 = await ok(call('POST', '/invoices', body, S.admin));
+  assert.equal(n1.number, '90001'); // otomatis = tertinggi (90000) + 1
+  // hapus 90001 → nomornya bebas → pembuatan berikutnya memakai 90001 LAGI (tidak dilewati permanen)
+  await ok(call('DELETE', `/invoices/${n1.id}`, null, S.master));
+  const n2 = await ok(call('POST', '/invoices', body, S.admin));
+  assert.equal(n2.number, '90001');
+  // bersihkan supaya tidak menggeser nomor di test lain
+  await ok(call('DELETE', `/invoices/${n2.id}`, null, S.master));
+  await ok(call('DELETE', `/invoices/${hi.id}`, null, S.master));
 });
 
 test('v2 Kas & Bank: saldo = saldo awal + penerimaan − pembayaran − biaya ± transfer', async () => {

@@ -3,9 +3,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { get, post, put, qs } from '../api';
 import { ErrorBox, NumInput, PageTitle, StatusBadge, useAuth, useLoad } from '../components/ui';
-import { firstOfMonth, qty, rp, tgl, today, STATUS } from '../format';
-import { downloadXlsx, xlDate } from '../lib/excel';
-import { esbPurchaseAoa, esbSalesAoa, ESB_SALES_SHEET } from '../lib/esb.mjs';
+import { firstOfMonth, qty, rp, tgl, today } from '../format';
+import { downloadXlsx } from '../lib/excel';
+import { invoiceSheetSpec } from '../lib/sheetExport';
+import { esbSalesFile, esbPurchaseFile } from '../lib/esbExport';
 import ApgPull from '../components/ApgPull';
 
 const ROW_BG = { lunas: 'bg-green-50', sebagian: 'bg-amber-50', belum: '', lebih_bayar: 'bg-purple-50' };
@@ -114,58 +115,21 @@ export default function InvoicesPage({ kind }) {
 
   const span = 12 + cols.length * 2; // total kolom: 2 ACC + Tgl/No/Nama + (qty,Harga)×barang + Total/TglByr/Dibayar/Sisa/Status/Ket + Lihat
 
-  // Export dengan susunan sama seperti sheet lama: 2 baris header, pasangan (qty, Harga) per barang.
-  const exportExcel = () => {
-    const head1 = ['Tanggal', isSale ? 'No Inv' : 'No Nota', 'Nama', ...cols.flatMap((c) => [c.name, '']), 'Total', 'Tgl Byr', 'Nominal', 'Sisa', 'Status', 'Keterangan'];
-    const head2 = ['', '', '', ...cols.flatMap((c) => [c.unit_name, 'Harga']), '', '', '', '', '', ''];
-    const body = rows.map((r) => [
-      xlDate(r.date), r.number, r.party_name,
-      ...cols.flatMap((c) => {
-        const ls = r.lines.filter((l) => l.item_id === c.id);
-        if (!ls.length) return ['', ''];
-        const prices = [...new Set(ls.map((l) => l.price))];
-        return [ls.reduce((a, l) => a + l.qty, 0), prices.length === 1 ? prices[0] : 'campur'];
-      }),
-      r.total, xlDate(r.last_paid), r.paid || '', r.outstanding || '', STATUS[r.status]?.label || r.status, [r.po_ref, r.notes].filter(Boolean).join(' | '),
-    ]);
-    const n = 3 + cols.length * 2;
-    const merges = [
-      ...[0, 1, 2].map((c) => ({ s: { r: 0, c }, e: { r: 1, c } })),
-      ...cols.map((_, i) => ({ s: { r: 0, c: 3 + i * 2 }, e: { r: 0, c: 4 + i * 2 } })),
-      ...[0, 1, 2, 3, 4, 5].map((k) => ({ s: { r: 0, c: n + k }, e: { r: 1, c: n + k } })),
-    ];
-    const widths = [10, 8, 26, ...cols.flatMap(() => [8, 10]), 13, 10, 13, 13, 12, 40];
-    downloadXlsx(`${isSale ? 'Penjualan' : 'Pembelian'} ${f.from} sd ${f.to}.xlsx`, [{ name: isSale ? 'Penjualan' : 'Pembelian', aoa: [head1, head2, ...body], merges, widths }]);
-  };
+  // Export daftar (filter yang tampil) -> Excel format sheet lama (util bersama dengan halaman Import).
+  const exportExcel = () => downloadXlsx(`${isSale ? 'Penjualan' : 'Pembelian'} ${f.from} sd ${f.to}.xlsx`, [invoiceSheetSpec(rows, cols, isSale, isSale ? 'Penjualan' : 'Pembelian')]);
 
-  // Nota pembelian -> format import ESB "Simple Purchase" (sesuai filter yang sedang tampil).
+  // Daftar invoice -> file import ESB (Simple Sales / Purchase) memakai logika "sama persis app template" (esbTemplate.mjs).
   const [esbMsg, setEsbMsg] = useState(null);
   const exportEsb = () => exportEsbRun().catch((e) => setEsbMsg('Gagal export ESB: ' + e.message));
   const exportEsbRun = async () => {
-    if (isSale) return exportEsbSales();
-    const sups = await get('/parties?kind=supplier');
-    const term = new Map(sups.map((p) => [p.id, Number(p.term_days)]));
-    const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
-    const { aoa, count, skipped, adjusted } = esbPurchaseAoa(rows, (inv) => term.get(inv.party_id) ?? days(inv.date, inv.due_date), xlDate);
-    const widths = [9, 22, 10, 12, 15, 14, 9, 11, 9, 11, 22, 9, 6, 7, 18, 7, 10, 10, 6, 6, 9, 9, 10, 14, 30];
-    if (count) await downloadXlsx(`ESB Simple Purchase ${f.from || 'awal'} sd ${f.to || 'akhir'}.xlsx`, [{ name: 'Sheet1', aoa, widths, dateFormat: 'm/d/yy', plainNumbers: true }]);
+    const plist = await get('/parties?kind=' + (isSale ? 'customer' : 'supplier'));
+    const termMap = new Map(plist.map((p) => [p.id, Number(p.term_days)]));
+    const { sheet, count, skipped, adjusted } = isSale ? esbSalesFile(rows, termMap) : esbPurchaseFile(rows, termMap);
+    if (count) await downloadXlsx(`ESB Simple ${isSale ? 'Sales' : 'Purchase'} ${f.from || 'awal'} sd ${f.to || 'akhir'}.xlsx`, [sheet]);
     setEsbMsg([
-      `${count} nota (${aoa.length - 1} baris barang) di-export ke format ESB.`,
+      `${count} ${isSale ? 'invoice' : 'nota'} (${sheet.aoa.length - (isSale ? 2 : 1)} baris barang) di-export ke format ESB Simple ${isSale ? 'Sales' : 'Purchase'}.`,
       skipped.length && `Dilewati: ${skipped.join(', ')}.`,
-      adjusted.length && `Retur/diskon/penyesuaian TIDAK ikut di file ESB (catat terpisah di ESB): ${adjusted.join(', ')}.`,
-    ].filter(Boolean).join(' '));
-  };
-  // v4.2 Invoice penjualan (GTA) -> ESB "Simple Sales"
-  const exportEsbSales = async () => {
-    const custs = await get('/parties?kind=customer');
-    const term = new Map(custs.map((p) => [p.id, Number(p.term_days)]));
-    const { aoa, count, skipped, adjusted } = esbSalesAoa(rows, (inv) => term.get(inv.party_id));
-    const widths = [9, 8, 24, 10, 10, 12, 12, 15, 10, 8, 10, 10, 8, 6, 6, 16, 9, 6, 9, 9, 7, 11, 5, 8, 8, 10, 10, 60, 10];
-    if (count) await downloadXlsx(`ESB Simple Sales ${f.from || 'awal'} sd ${f.to || 'akhir'}.xlsx`, [{ name: ESB_SALES_SHEET, aoa, widths, plainNumbers: true }]);
-    setEsbMsg([
-      `${count} invoice (${aoa.length - 2} baris barang) di-export ke format ESB Simple Sales.`,
-      skipped.length && `Dilewati: ${skipped.join(', ')}.`,
-      adjusted.length && `Retur/diskon/penyesuaian customer biasa TIDAK ikut di file ESB (catat terpisah di ESB): ${adjusted.join(', ')}.`,
+      adjusted.length && `Retur/diskon/penyesuaian ${isSale ? 'customer biasa ' : ''}TIDAK ikut di file ESB (catat terpisah di ESB): ${adjusted.join(', ')}.`,
     ].filter(Boolean).join(' '));
   };
 

@@ -146,7 +146,7 @@ module.exports = function masterRoutes(pool) {
     const [rows] = await pool.query('SELECT k, v FROM settings');
     const all = new Map(rows.map((x) => [x.k, x.v]));
     const out = {};
-    for (const k of ['company_name', 'company_address', 'company_phone', 'next_sale_no', 'next_purchase_no']) {
+    for (const k of ['company_name', 'company_address', 'company_phone']) {
       if (all.has(skey(req.cid, k))) out[k] = all.get(skey(req.cid, k));
     }
     if (!out.company_name) out.company_name = req.company.name;
@@ -155,7 +155,7 @@ module.exports = function masterRoutes(pool) {
   });
   r.put('/settings', requirePerm('pengaturan.update'), async (req, res) => {
     const allowed = {
-      company_name: (v) => reqStr(v, 'Nama perusahaan', 120), next_sale_no: (v) => String(reqNum(v, 'Nomor invoice berikutnya', { min: 1 })),
+      company_name: (v) => reqStr(v, 'Nama perusahaan', 120),
       company_address: (v) => optStr(v, 250) || '', company_phone: (v) => optStr(v, 60) || '',
     };
     for (const [k, fn] of Object.entries(allowed)) {

@@ -125,29 +125,42 @@ test('import: header tidak ada / nomor sama untuk pihak berbeda tetap masuk', ()
   assert.deepEqual(parseSheet([...sample.slice(0, 3), rusak, other]).invoices.map((i) => i.seq), [1, 3]);
 });
 
-test('export ESB Simple Purchase: header persis template user, 1 nota = 1 Sequence, isian kolom', async () => {
-  const { esbPurchaseAoa, ESB_PURCHASE_HEADER, esbUnit } = await import('../src/lib/esb.mjs');
+test('export ESB Simple Purchase (esbTemplate): header persis, kolom tetap, gabung Sequence No Inv+tgl sama, r4', async () => {
+  const { erpPurchaseAoa, ESB_PURCHASE_HEADER } = await import('../src/lib/esbTemplate.mjs');
   // baris 1 file C:\Users\Han\Downloads\APG\GTA\ESB_FNB_SIMPLE_PURCHASE_TEMPLATE_INDEX-new.xlsx (2026-10-29)
   assert.deepEqual(ESB_PURCHASE_HEADER, ['Sequence', 'Supplier', 'Date', 'Branch', 'Location', 'Payment Method', 'COANo', 'Cost Center', 'Project', 'Credit Term', 'Supplier Invoice Number', 'Currency', 'Rate', 'Type', 'Item', 'Unit', 'Qty', 'Price', 'Disc', 'Vat', 'Other Tax', 'Tax Rate', 'Amount', 'Notes', 'Additional Info']);
-  const line = (item_name, unit_name, qty, price) => ({ item_name, unit_name, qty, price });
+  const L = (item_name, qty, price) => ({ item_name, unit_name: 'kg', qty, price });
   const invs = [
-    { number: '3858', date: '2026-01-02', party_id: 7, party_name: 'APG / Farm', adjusted: 0, lines: [line('Telur Curah', 'kg', 783.07, 27600), line('Telur Putih', 'kg', 167.2, 26600)] },
-    { number: 'N-2', date: '2026-01-03', party_id: 8, party_name: 'Peternak B', adjusted: 50000, lines: [line('Tray/Peti', 'tray', 10, 3000)] },
-    { number: 'N-3', date: '2026-01-04', party_id: 8, party_name: 'Peternak B', adjusted: 0, lines: [line('Telur Curah', 'kg', 0, 1)] },
+    { number: '3858', date: '2026-01-02', party_id: 7, party_name: 'APG / Farm', adjusted: 0, lines: [L('Telor Curah', 783.07, 27600), L('Telur Putih', 167.2, 26600)] },
+    { number: 'N-2', date: '2026-01-03', party_id: 8, party_name: 'Peternak B', adjusted: 50000, lines: [L('Tray/Peti', 10, 3000)] },
+    { number: 'N-3', date: '2026-01-04', party_id: 8, party_name: 'Peternak B', adjusted: 0, lines: [L('Telor Curah', 0, 1)] },
   ];
   const term = { 7: 90, 8: 30 };
-  const r = esbPurchaseAoa(invs, (i) => term[i.party_id]);
+  const r = erpPurchaseAoa(invs, { termOf: (i) => term[i.party_id] });
   assert.equal(r.aoa[0], ESB_PURCHASE_HEADER);
   assert.equal(r.count, 2);
-  assert.deepEqual(r.aoa[1], [1, 'APG / Farm', '2026-01-02', 'Head Office', 'Main Warehouse', 'Credit', null, null, null, 90, 'Invoice 3858', 'IDR', 1, 'Item', 'Telur Curah', 'Kg', 783.07, 27600, 0, null, null, null, null, null, 'APG / Farm Invoice 3858']);
-  assert.deepEqual(r.aoa.slice(1).map((x) => [x[0], x[9], x[14], x[15], x[16]]), [[1, 90, 'Telur Curah', 'Kg', 783.07], [1, 90, 'Telur Putih', 'Kg', 167.2], [2, 30, 'Tray/Peti', 'Tray', 10]]);
+  // Supplier tetap "APG / Farm", Unit "KG", Disc 0, Vat 0, Amount kosong, Notes = qty x harga, tanggal teks dd/mm/yyyy
+  assert.deepEqual(r.aoa[1], [1, 'APG / Farm', '02/01/2026', 'Head Office', 'Main Warehouse', 'Credit', '', '', '', 90, 'Invoice 3858', 'IDR', 1, 'Item', 'Telur Curah', 'KG', 783.07, 27600, 0, 0, '', '', '', 21612732, 'APG / Farm Invoice 3858']);
+  assert.deepEqual(r.aoa.slice(1).map((x) => [x[0], x[9], x[14], x[15], x[16]]), [[1, 90, 'Telur Curah', 'KG', 783.07], [1, 90, 'Telur Putih', 'KG', 167.2], [2, 30, 'Tray/Peti', 'KG', 10]]);
   for (const row of r.aoa) assert.equal(row.length, 25);
   assert.deepEqual(r.skipped, ['N-3 (Peternak B): tidak ada baris barang']);
   assert.deepEqual(r.adjusted, ['N-2 (Peternak B)']); // retur/diskon tidak bisa ikut sebagai baris Item
-  assert.equal(esbUnit('kg'), 'Kg');
-  // nama barang dari sheet ("Telor ...") ditulis sesuai master ESB user ("Telur ...")
-  const t = esbPurchaseAoa([{ ...invs[0], lines: [line('Telor Curah', 'kg', 1, 1), line('Tray/Peti', 'tray', 1, 1)] }], () => 90);
-  assert.deepEqual(t.aoa.slice(1).map((x) => x[14]), ['Telur Curah', 'Tray/Peti']);
+
+  // 2 nota No Inv & tanggal sama + harga sama -> 1 Sequence, qty dijumlah (dibulatkan r4); nama "Telor" -> "Telur"
+  const dup = [
+    { number: 'M-1', date: '2026-02-01', party_id: 7, party_name: 'APG / Farm', adjusted: 0, lines: [L('Telor Curah', 100.1234, 5000)] },
+    { number: 'M-1', date: '2026-02-01', party_id: 7, party_name: 'APG / Farm', adjusted: 0, lines: [L('Telor Curah', 50.0001, 5000)] },
+  ];
+  const m = erpPurchaseAoa(dup, { termOf: () => 90 });
+  assert.equal(m.count, 1);
+  assert.deepEqual(m.aoa.slice(1).map((x) => [x[0], x[14], x[16]]), [[1, 'Telur Curah', 150.1235]]);
+  // barang sama tapi harga beda -> Sequence terpisah
+  const dp = erpPurchaseAoa([
+    { number: 'X-1', date: '2026-03-01', party_id: 7, party_name: 'APG / Farm', adjusted: 0, lines: [L('Telur Curah', 10, 5000)] },
+    { number: 'X-1', date: '2026-03-01', party_id: 7, party_name: 'APG / Farm', adjusted: 0, lines: [L('Telur Curah', 10, 6000)] },
+  ], { termOf: () => 90 });
+  assert.equal(dp.count, 2);
+  assert.deepEqual(dp.aoa.slice(1).map((x) => [x[0], x[17]]), [[1, 5000], [2, 6000]]);
 });
 
 // ===== v4.2 penjualan GTA =====
@@ -235,31 +248,50 @@ test('import sheet GTA: Nominal = tagihan (bukan pembayaran), referensi PI/PO/GR
   assert.ok(parseSheet(GTA_SHEET).invoices.every((i) => !i.hh));
 });
 
-test('export ESB Simple Sales: 2 baris atas persis template, Hari-Hari -> "Hari - Hari Swalayan" + cabang di Additional Info', async () => {
-  const { esbSalesAoa, ESB_SALES_HEADER, ESB_SALES_HELP } = await import('../src/lib/esb.mjs');
+test('export ESB Simple Sales (esbTemplate): 2 baris atas persis, Hari-Hari -> "Hari - Hari Swalayan", diskon % + alias', async () => {
+  const { erpSalesAoa, ESB_SALES_HEADER, ESB_SALES_HELP } = await import('../src/lib/esbTemplate.mjs');
   assert.equal(ESB_SALES_HEADER.length, 29);
   assert.equal(ESB_SALES_HELP.length, 29);
   assert.deepEqual(ESB_SALES_HEADER.slice(0, 6), ['Sequence', 'Sales Type', 'Customer', 'Customer Branch', 'Address', 'Simple Sales Date']);
   assert.deepEqual(ESB_SALES_HEADER.slice(18, 29), ['Qty', 'Price', 'Disc %', 'Disc Value', 'VAT', 'Other Tax', 'Tax Rate', 'Amount', 'Notes', 'Additional Info', 'Footnote']);
-  const line = (item_name, qty, price) => ({ item_name, unit_name: 'kg', qty, price });
+  const L = (item_name, qty, price) => ({ item_name, unit_name: 'kg', qty, price });
   const invs = [
-    { number: '7952', date: '2025-08-21', party_id: 1, party_name: 'Duta Harapan Indah', hh_branch: 1, ref_pi: '20057', po_ref: '5217475', ref_gr: null, adjusted: 458702.5, lines: [line('Telor Curah', 766.4, 25100)] },
-    { number: '64', date: '2026-01-30', party_id: 2, party_name: 'PT. Agrinesia Raya', hh_branch: 0, ref_pi: 'INV-000001', po_ref: '260002645-0', ref_gr: null, adjusted: 120000, lines: [line('Telor Curah', 2025, 26800), line('Telor Putih', 975, 26800)] },
-    { number: '54', date: '2026-01-08', party_id: 3, party_name: 'Damar Agung PP', hh_branch: 0, adjusted: -30000, lines: [line('Telor Curah', 1799.76, 27800)] },
+    // Hari-Hari: Disc Value = hh_disc tersimpan (bukan seluruh penyesuaian)
+    { number: '7952', date: '2025-08-21', party_id: 1, party_name: 'Duta Harapan Indah', hh_branch: 1, ref_pi: '20057', po_ref: '5217475', ref_gr: null, hh_disc: 458702.5, adjusted: 458702.5, lines: [L('Telor Curah', 766.4, 25100)] },
+    // PT. Agrinesia Raya: default diskon 0,25% di kolom Disc % tiap baris (bukan Disc Value)
+    { number: '64', date: '2026-01-30', party_id: 2, party_name: 'PT. Agrinesia Raya', hh_branch: 0, ref_pi: 'INV-000001', po_ref: '260002645-0', ref_gr: null, hh_disc: 0, adjusted: 0, lines: [L('Telor Curah', 2025, 26800), L('Telor Putih', 975, 26800)] },
+    // customer biasa + ongkir sebagai penyesuaian: tidak masuk file ESB, hanya dilaporkan
+    { number: '54', date: '2026-01-08', party_id: 3, party_name: 'Damar Agung PP', hh_branch: 0, ref_pi: null, po_ref: null, ref_gr: null, hh_disc: 0, adjusted: -30000, lines: [L('Telor Curah', 1799.76, 27800)] },
   ];
   const term = { 1: 30, 2: 45, 3: 7 };
-  const r = esbSalesAoa(invs, (i) => term[i.party_id]);
+  const r = erpSalesAoa(invs, { termOf: (i) => term[i.party_id] });
   assert.equal(r.aoa[0], ESB_SALES_HELP);
   assert.equal(r.aoa[1], ESB_SALES_HEADER);
   assert.equal(r.count, 3);
   for (const row of r.aoa) assert.equal(row.length, 29);
-  assert.deepEqual(r.aoa[2], ['1', 'Goods', 'Hari - Hari Swalayan', null, null, '21/08/2025', 'Head Office', 'Main Warehouse', 'Credit', null, 30, null, 'IDR', 1, 'Item', 'Telur Curah', null, 'Kg', 766.4, 25100, null,
-    458702.5, 'NO', null, null, null, null, 'Hari-Hari Duta Harapan Indah - No GD :7952, No PI :20057, No PO :5217475, No GR Client :', null]);
-  // customer biasa: nama sendiri, 1 Sequence untuk 2 barang, Additional Info hanya di baris teratas
-  assert.deepEqual(r.aoa.slice(3, 5).map((x) => [x[0], x[2], x[10], x[15], x[18], x[21], x[27]]), [
-    ['2', 'PT. Agrinesia Raya', 45, 'Telur Curah', 2025, null, 'PT. Agrinesia Raya - No GD :64, No PI :INV-000001, No PO :260002645-0, No GR Client :'],
-    ['2', 'PT. Agrinesia Raya', 45, 'Telur Putih', 975, null, null],
+  // urut tanggal naik: 7952 (Agu 2025) -> 54 (8 Jan) -> 64 (30 Jan). Sel kosong = '' (seperti app template)
+  assert.deepEqual(r.aoa[2], ['1', 'Goods', 'Hari - Hari Swalayan', '', '', '21/08/2025', 'Head Office', 'Main Warehouse', 'Credit', '', 30, '', 'IDR', 1, 'Item', 'Telur Curah', '', 'Kg', 766.4, 25100, '',
+    458702.5, 'NO', '', '', '', '', 'Hari-Hari Duta Harapan Indah - No GD :7952, No PI :20057, No PO :5217475, No GR Client :', '']);
+  // customer diskon %: 1 Sequence 2 barang, Disc % tiap baris, Disc Value kosong, Additional Info hanya baris teratas
+  assert.deepEqual(r.aoa.slice(4, 6).map((x) => [x[0], x[2], x[10], x[15], x[18], x[20], x[21], x[27]]), [
+    ['3', 'PT. Agrinesia Raya', 45, 'Telur Curah', 2025, 0.25, '', 'PT. Agrinesia Raya - No GD :64, No PI :INV-000001, No PO :260002645-0, No GR Client :'],
+    ['3', 'PT. Agrinesia Raya', 45, 'Telur Putih', 975, 0.25, '', ''],
   ]);
-  // retur/penyesuaian customer biasa tidak dijadikan Disc Value (Disc kosong di atas), hanya dilaporkan
-  assert.deepEqual(r.adjusted, ['64 (PT. Agrinesia Raya)', '54 (Damar Agung PP)']);
+  // penyesuaian customer biasa tidak jadi Disc Value (0 di baris atas), hanya dilaporkan
+  assert.equal(r.aoa[3][21], 0);
+  assert.deepEqual(r.adjusted, ['54 (Damar Agung PP)']);
+
+  // gabung Sequence: No Inv + nama + tanggal sama (harga sama) -> 1 Sequence, qty dijumlah, ref PI digabung
+  const dup = [
+    { number: 'D-1', date: '2026-04-01', party_id: 9, party_name: 'Toko Z', hh_branch: 0, ref_pi: 'P1', po_ref: '', ref_gr: '', hh_disc: 0, adjusted: 0, lines: [L('Telur Omega', 100, 9000)] },
+    { number: 'D-1', date: '2026-04-01', party_id: 9, party_name: 'Toko Z', hh_branch: 0, ref_pi: 'P2', po_ref: '', ref_gr: '', hh_disc: 0, adjusted: 0, lines: [L('Telur Omega', 25, 9000)] },
+  ];
+  const d = erpSalesAoa(dup, { termOf: () => 14 });
+  assert.equal(d.count, 1);
+  assert.deepEqual(d.aoa.slice(2).map((x) => [x[0], x[15], x[18]]), [['1', 'Telur Omega', 125]]);
+  assert.match(d.aoa[2][27], /No PI :P1 \/ P2/);
+
+  // alias nama customer ("tip top" -> "PT. Tip Top")
+  const al = erpSalesAoa([{ number: 'A-1', date: '2026-05-01', party_id: 5, party_name: 'Tip Top Pasar Festival', hh_branch: 0, ref_pi: '', po_ref: '', ref_gr: '', hh_disc: 0, adjusted: 0, lines: [L('Telur Curah', 10, 1000)] }], { termOf: () => 30 });
+  assert.equal(al.aoa[2][2], 'PT. Tip Top');
 });

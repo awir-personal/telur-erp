@@ -2,7 +2,7 @@
 //   qty kirim (ESB Qty)  = kg tagih + kg tagih × 2% + susut          -> stok keluar, baris invoice
 //   tagihan (Nominal)    = kg tagih × harga × (1 − 0,25%)            -> piutang
 //   diskon (Disc Value)  = qty kirim × harga − tagihan               -> penyesuaian "diskon"
-// Customer ESB "Hari - Hari Swalayan"; nama di sheet (Kalideres, Roxy, ...) = cabang -> Additional Info (src/lib/esb.mjs).
+// Customer ESB "Hari - Hari Swalayan"; nama di sheet (Kalideres, Roxy, ...) = cabang -> Additional Info (src/lib/esbTemplate.mjs).
 const { round2 } = require('./calc');
 
 const TAMBAH = 0.02;

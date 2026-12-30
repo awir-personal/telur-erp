@@ -10,30 +10,27 @@ const FEAT = { sale: 'penjualan', purchase: 'pembelian' };
 const ADJ_TYPES = ['retur', 'susut', 'pembulatan', 'diskon', 'lainnya'];
 const lineSum = (lines) => round2(lines.reduce((s, l) => s + lineTotal(l), 0)); // total invoice = jumlah baris (penyesuaian terpisah)
 
-// Nomor otomatis dari settings (per perusahaan); melompati nomor yang sudah dipakai di perusahaan itu.
+// Nomor otomatis = nomor tertinggi yang ADA + 1, dihitung langsung dari data (bukan penghitung tersimpan).
+// Jadi nomor bekas invoice yang DIHAPUS otomatis bebas dipakai lagi, dan impor data lama tidak "menaikkan" apa pun
+// secara permanen. Baris `settings` hanya dipakai sebagai kunci (FOR UPDATE) supaya dua pembuatan nomor di
+// perusahaan+jenis yang sama tidak balapan; NILAINYA tidak dibaca/dipakai. Nomor ketik manual dipakai apa adanya.
 async function nextNumber(conn, cid, kind) {
   const { prefix } = KIND[kind];
   const setting = skey(cid, KIND[kind].setting);
   await conn.query('INSERT IGNORE INTO settings (k, v) VALUES (?, "1")', [setting]);
-  const [[s]] = await conn.query('SELECT v FROM settings WHERE k = ? FOR UPDATE', [setting]);
-  let n = Number(s.v) || 1;
-  for (;;) {
+  await conn.query('SELECT v FROM settings WHERE k = ? FOR UPDATE', [setting]); // kunci serialisasi saja
+  const num = prefix ? `SUBSTRING(number, ${prefix.length + 1})` : 'number'; // bagian angka (prefix konstanta kode, aman)
+  const like = prefix ? ` AND number LIKE '${prefix}%'` : '';
+  const [[{ m }]] = await conn.query(
+    `SELECT COALESCE(MAX(CAST(${num} AS UNSIGNED)), 0) AS m FROM invoices WHERE company_id = ? AND kind = ? AND ${num} REGEXP '^[0-9]+$'${like}`,
+    [cid, kind]);
+  let n = Number(m) + 1;
+  for (;;) { // jaga-jaga bila ada bentrok (mis. nomor non-numerik tak ikut MAX)
     const [[hit]] = await conn.query('SELECT id FROM invoices WHERE company_id = ? AND kind = ? AND number = ?', [cid, kind, prefix + n]);
     if (!hit) break;
     n++;
   }
-  await conn.query('UPDATE settings SET v = ? WHERE k = ?', [String(n + 1), setting]);
   return prefix + n;
-}
-
-// Nomor manual berupa angka di atas penghitung → penghitung ikut maju.
-async function bumpCounter(conn, cid, kind, number) {
-  const { prefix } = KIND[kind];
-  const setting = skey(cid, KIND[kind].setting);
-  const rest = prefix ? number.slice(prefix.length) : number;
-  if ((prefix && !number.startsWith(prefix)) || !/^\d+$/.test(rest)) return;
-  await conn.query('INSERT IGNORE INTO settings (k, v) VALUES (?, "1")', [setting]);
-  await conn.query('UPDATE settings SET v = GREATEST(CAST(v AS UNSIGNED), ?) WHERE k = ?', [Number(rest) + 1, setting]);
 }
 
 function cleanLines(kind, lines) {
@@ -78,7 +75,6 @@ async function applyInvoiceUpdate(c, cid, actor, id, b) {
   if (number && number !== before.number) {
     const [[dup]] = await c.query('SELECT id FROM invoices WHERE company_id = ? AND kind = ? AND number = ? AND id <> ?', [cid, kind, number, id]);
     if (dup) throw bad(`Nomor ${number} sudah dipakai`);
-    await bumpCounter(c, cid, kind, number);
   }
   await c.query('UPDATE invoices SET ? WHERE id = ? AND company_id = ?', [{ ...head, ...(number ? { number } : {}) }, id, cid]);
   await c.query('DELETE FROM invoice_lines WHERE invoice_id = ?', [id]);
@@ -181,7 +177,6 @@ module.exports = function invoiceRoutes(pool) {
       if (number) {
         const [[dup]] = await c.query('SELECT id FROM invoices WHERE company_id = ? AND kind = ? AND number = ?', [req.cid, kind, number]);
         if (dup) throw bad(`Nomor ${number} sudah dipakai`);
-        await bumpCounter(c, req.cid, kind, number);
       } else number = await nextNumber(c, req.cid, kind);
       const [ins] = await c.query('INSERT INTO invoices SET ?', [{ ...head, kind, number, company_id: req.cid, created_by: req.user.id }]);
       await c.query('INSERT INTO invoice_lines (invoice_id, item_id, unit_id, qty, price, cost_price, note, sort) VALUES ?',
@@ -336,6 +331,5 @@ module.exports = function invoiceRoutes(pool) {
 };
 
 module.exports.nextNumber = nextNumber;
-module.exports.bumpCounter = bumpCounter;
 module.exports.applyInvoiceUpdate = applyInvoiceUpdate;
 module.exports.getInvoice = getInvoice;
