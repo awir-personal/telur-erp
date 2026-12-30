@@ -21,6 +21,89 @@ const PERM_LABEL = {
   approve_ceo: 'Validasi & kunci dokumen sebagai CEO (langkah 2); boleh ubah dokumen terkunci & write-off besar',
 };
 
+// Tampilan matriks editor peran (keputusan user 2026-12-30): baris = area, kolom = Buat/Ubah/Hapus/Authorize + Keterangan.
+// CATATAN: izin di backend masih DATAR — satu izin (mis. 'invoice') mencakup buat+ubah+hapus sekaligus, jadi ketiga kolom
+// itu digabung jadi satu checkbox. Kolom Authorize = izin menyetujui di alur persetujuan (approve_manager/approve_ceo).
+// [key = nama izin, label, kind: 'cud' (buat·ubah·hapus) | 'single' (akses), authorize: daftar izin kolom Authorize]
+const AREAS = [
+  ['invoice', 'Penjualan & Pembelian (invoice/nota)', 'cud', ['approve_manager', 'approve_ceo']],
+  ['payment', 'Pembayaran (uang masuk & keluar)', 'cud', []],
+  ['adjust', 'Penyesuaian, retur & pembulatan', 'cud', []],
+  ['master', 'Master data (customer, supplier, barang, satuan)', 'cud', []],
+  ['users', 'Kelola user', 'cud', []],
+  ['roles', 'Kelola peran (halaman ini)', 'single', []],
+  ['note', 'Catatan No Inv dobel / justifikasi selisih', 'single', []],
+  ['import', 'Import data dari sheet', 'single', []],
+  ['cash', 'Kas & Bank + laporan keuangan', 'single', []],
+  ['view', 'Lihat data dasar', 'single', []],
+  ['settings', 'Pengaturan & log aktivitas', 'single', []],
+  ['backup', 'Backup database', 'single', []],
+];
+const AUTH_LABEL = { approve_manager: 'Manager', approve_ceo: 'CEO' };
+// Keterangan dinamis per baris, mengikuti apa yang dicentang.
+const AREA_DESC = {
+  invoice: (h) => (h('invoice') ? 'Bisa buat, ubah & hapus invoice penjualan/pembelian (selama belum dikunci CEO).' : 'Tidak bisa membuat/mengubah invoice.')
+    + (h('approve_manager') && h('approve_ceo') ? ' Bisa menyetujui (Manager) lalu memvalidasi & mengunci (CEO).'
+      : h('approve_ceo') ? ' Bisa memvalidasi & mengunci dokumen sebagai CEO.'
+        : h('approve_manager') ? ' Bisa menyetujui tahap Manager.'
+          : ' Tanpa Authorize: dokumen yang dibuat harus disetujui Manager lalu CEO — tidak bisa divalidasi sendiri.'),
+  payment: (h) => (h('payment') ? 'Bisa catat, ubah & hapus pembayaran beserta alokasinya ke invoice.' : 'Tidak bisa mencatat pembayaran.'),
+  adjust: (h) => (h('adjust') ? 'Bisa buat/ubah/hapus retur, diskon & pembulatan. Write-off di atas Rp 100.000 tetap butuh Authorize CEO.' : 'Tidak bisa membuat penyesuaian/pembulatan.'),
+  master: (h) => (h('master') ? 'Bisa tambah, ubah & nonaktifkan customer/supplier/barang/satuan.' : 'Tidak bisa mengubah master data.'),
+  users: (h) => (h('users') ? 'Bisa tambah, ubah & reset PIN user.' : 'Tidak bisa kelola user.'),
+  roles: (h) => (h('roles') ? 'Bisa buat/ubah/hapus peran (halaman ini).' : 'Tidak bisa kelola peran.'),
+  note: (h) => (h('note') ? 'Bisa memberi catatan No Inv dobel & justifikasi selisih.' : '—'),
+  import: (h) => (h('import') ? 'Bisa import data dari sheet.' : '—'),
+  cash: (h) => (h('cash') ? 'Bisa buka Kas & Bank + semua laporan keuangan.' : 'Tidak melihat Kas & Bank / laporan keuangan.'),
+  view: (h) => (h('view') ? 'Bisa melihat data dasar (invoice, pembayaran, dsb.).' : 'Tanpa ini praktis tak bisa membuka data apa pun.'),
+  settings: (h) => (h('settings') ? 'Bisa ubah pengaturan perusahaan & lihat log aktivitas.' : '—'),
+  backup: (h) => (h('backup') ? 'Bisa backup seluruh database.' : '—'),
+};
+
+// Matriks izin: memetakan izin datar yang ada ke kolom Buat/Ubah/Hapus/Authorize (tanpa mengubah model backend).
+function PermMatrix({ allPerms, selected, mine, toggle }) {
+  const has = (p) => selected.has(p);
+  const covered = new Set([...AREAS.map((a) => a[0]), 'approve_manager', 'approve_ceo']);
+  const extra = allPerms.filter((p) => !covered.has(p)); // izin baru yang belum dipetakan — tetap tampil sebagai toggle
+  const Toggle = ({ perm, text }) => {
+    const can = mine[perm];
+    return (
+      <label className={`inline-flex items-center gap-1 ${can ? '' : 'text-slate-300'}`} title={can ? '' : 'Anda sendiri tidak punya izin ini'}>
+        <input type="checkbox" checked={has(perm)} disabled={!can} onChange={() => toggle(perm)} /><span className="text-xs">{text}</span>
+      </label>
+    );
+  };
+  return (
+    <div className="overflow-x-auto rounded border border-slate-300">
+      <table className="w-full border-collapse text-sm">
+        <thead className="bg-slate-50 text-xs text-slate-600">
+          <tr><th className="p-2 text-left">Izin / Area</th><th className="p-2">Buat</th><th className="p-2">Ubah</th><th className="p-2">Hapus</th><th className="p-2">Authorize</th><th className="p-2 text-left">Keterangan</th></tr>
+        </thead>
+        <tbody>
+          {AREAS.filter((a) => allPerms.includes(a[0])).map(([key, label, kind, auth]) => (
+            <tr key={key} className="border-t border-slate-200 align-top">
+              <td className="p-2 font-medium">{label}</td>
+              <td colSpan={3} className="p-2 text-center"><Toggle perm={key} text={kind === 'cud' ? 'buat · ubah · hapus' : 'akses'} /></td>
+              <td className="p-2 text-center">
+                {auth.length ? <div className="flex flex-col items-start gap-0.5">{auth.map((ap) => <Toggle key={ap} perm={ap} text={AUTH_LABEL[ap] || ap} />)}</div> : <span className="text-slate-300">—</span>}
+              </td>
+              <td className="p-2 text-xs text-slate-600">{(AREA_DESC[key] || ((h) => (h(key) ? PERM_LABEL[key] || key : '—')))(has)}</td>
+            </tr>
+          ))}
+          {extra.map((p) => (
+            <tr key={p} className="border-t border-slate-200 align-top">
+              <td className="p-2 font-medium">{p}</td>
+              <td colSpan={3} className="p-2 text-center"><Toggle perm={p} text="akses" /></td>
+              <td className="p-2 text-center text-slate-300">—</td>
+              <td className="p-2 text-xs text-slate-600">{has(p) ? PERM_LABEL[p] || p : '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function RolesPage() {
   const { user, perms } = useAuth();
   const q = useLoad(() => get('/roles'), []);
@@ -77,17 +160,8 @@ export default function RolesPage() {
             <Field label="Nama peran"><input className="inp" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} required maxLength={40} /></Field>
             <div>
               <div className="mb-1 text-sm font-medium">Izin</div>
-              <div className="grid gap-1.5 sm:grid-cols-2">
-                {allPerms.map((p) => {
-                  const canGrant = perms[p]; // (a) hanya izin yang Anda punya yang bisa diberikan
-                  return (
-                    <label key={p} className={`flex items-start gap-2 rounded border p-2 text-sm ${canGrant ? 'border-slate-200' : 'border-slate-100 bg-slate-50 text-slate-400'}`} title={canGrant ? '' : 'Anda sendiri tidak punya izin ini, jadi tidak bisa memberikannya'}>
-                      <input type="checkbox" className="mt-0.5" checked={edit.perms.has(p)} disabled={!canGrant} onChange={() => toggle(p)} />
-                      <span><b>{p}</b> — {PERM_LABEL[p] || p}</span>
-                    </label>
-                  );
-                })}
-              </div>
+              <p className="mb-2 text-xs text-slate-500">Centang akses per area. Izin invoice/pembayaran/penyesuaian/master mencakup <b>buat · ubah · hapus sekaligus</b> (satu paket — belum bisa dipisah). Kolom <b>Authorize</b> = hak menyetujui di alur persetujuan; tanpa itu, dokumen yang dibuat harus di‑ACC atasan. Anda hanya bisa memberi izin yang Anda sendiri punya.</p>
+              <PermMatrix allPerms={allPerms} selected={edit.perms} mine={perms} toggle={toggle} />
             </div>
             <ErrorBox error={a.error} />
             <button className="btn-primary" disabled={a.busy}>Simpan</button>
