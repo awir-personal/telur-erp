@@ -1,7 +1,13 @@
 // Export daftar invoice -> 1 sheet Excel format "sheet lama": 2 baris header, pasangan (jumlah, Harga) per barang.
-// Util bersama tombol "⬇ Excel" di Penjualan & Pembelian (Invoices.jsx).
+// Dipakai tombol "⬇ Excel" di Penjualan/Pembelian (Invoices.jsx) dan Export di halaman Import (satu workbook 2 tab).
 import { STATUS } from '../format';
 import { xlDate } from './excel';
+
+// Kolom barang: barang aktif + barang yang dipakai di baris (kalau sudah nonaktif) — sama seperti tabel di layar.
+export function colsFromRows(rows, items) {
+  const used = new Set((rows || []).flatMap((r) => r.lines.map((l) => l.item_id)));
+  return (items || []).filter((i) => i.active || used.has(i.id));
+}
 
 // Satu sheet (tab) untuk downloadXlsx. isSale: label "No Inv" vs "No Nota".
 export function invoiceSheetSpec(rows, cols, isSale, name) {

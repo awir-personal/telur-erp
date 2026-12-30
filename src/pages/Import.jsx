@@ -1,10 +1,13 @@
 // Import sheet penjualan lama (format sama dengan sheet: 2 baris header, kolom Qty/Harga per barang).
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { post } from '../api';
-import { ErrorBox, PageTitle, useAction } from '../components/ui';
+import { get, post, qs } from '../api';
+import { ErrorBox, PageTitle, useAction, useAuth } from '../components/ui';
 import { useConfirm } from '../lib/confirm';
 import { METHOD, rp, tgl } from '../format';
+import { downloadXlsx } from '../lib/excel';
+import { invoiceSheetSpec, colsFromRows } from '../lib/sheetExport';
+import { esbSalesFile, esbPurchaseFile } from '../lib/esbExport';
 
 export default function ImportPage() {
   const [wb, setWb] = useState(null); // {name, sheets: {nama: rows}}
@@ -17,6 +20,50 @@ export default function ImportPage() {
   const [hhNames, setHhNames] = useState(null); // v4.2 sheet GTA: customer BARU yang dicentang sebagai cabang Hari-Hari
   const a = useAction();
   const confirm = useConfirm();
+  const { company, perms } = useAuth();
+
+  // ===== Export data (Excel & ESB) — semua penjualan/pembelian perusahaan aktif (kosongkan tanggal = semua) =====
+  const ex = useAction();
+  const [exp, setExp] = useState({ from: '', to: '' });
+  const [expMsg, setExpMsg] = useState(null);
+  const canS = !!perms['penjualan.view'];
+  const canP = !!perms['pembelian.view'];
+  const fetchInv = (kind) => get('/invoices' + qs({ kind, from: exp.from, to: exp.to }));
+  const esbText = (noun, kind, count, lines, skipped, adjusted) => [
+    `${count} ${noun} (${lines} baris barang) → ESB Simple ${kind}.`,
+    skipped.length && `Dilewati: ${skipped.join(', ')}.`,
+    adjusted.length && `Retur/diskon/penyesuaian TIDAK ikut file ESB: ${adjusted.join(', ')}.`,
+  ].filter(Boolean).join(' ');
+  const exportExcelAll = () => ex.run(async () => {
+    setExpMsg(null);
+    const [sales, purchases, items] = await Promise.all([
+      canS ? fetchInv('sale') : Promise.resolve([]), canP ? fetchInv('purchase') : Promise.resolve([]), get('/items'),
+    ]);
+    const sheets = [];
+    if (sales.length) sheets.push(invoiceSheetSpec(sales, colsFromRows(sales, items), true, 'Penjualan'));
+    if (purchases.length) sheets.push(invoiceSheetSpec(purchases, colsFromRows(purchases, items), false, 'Pembelian'));
+    if (!sheets.length) { setExpMsg('Tidak ada data pada rentang ini.'); return; }
+    await downloadXlsx(`Data ${company?.display_name || company?.code || ''} ${exp.from || 'awal'} sd ${exp.to || 'akhir'}.xlsx`.replace(/\s+/g, ' ').trim(), sheets);
+    setExpMsg(`Excel terunduh: ${sales.length} penjualan + ${purchases.length} pembelian.`);
+  });
+  const exportEsbSalesAll = () => ex.run(async () => {
+    setExpMsg(null);
+    const [sales, custs] = await Promise.all([fetchInv('sale'), get('/parties?kind=customer')]);
+    const termMap = new Map(custs.map((p) => [p.id, Number(p.term_days)]));
+    const { sheet, count, skipped, adjusted } = esbSalesFile(sales, termMap);
+    if (!count) { setExpMsg('Tidak ada invoice penjualan pada rentang ini.'); return; }
+    await downloadXlsx(`ESB Simple Sales ${exp.from || 'awal'} sd ${exp.to || 'akhir'}.xlsx`, [sheet]);
+    setExpMsg(esbText('invoice', 'Sales', count, sheet.aoa.length - 2, skipped, adjusted));
+  });
+  const exportEsbPurchaseAll = () => ex.run(async () => {
+    setExpMsg(null);
+    const [purch, sups] = await Promise.all([fetchInv('purchase'), get('/parties?kind=supplier')]);
+    const termMap = new Map(sups.map((p) => [p.id, Number(p.term_days)]));
+    const { sheet, count, skipped, adjusted } = esbPurchaseFile(purch, termMap);
+    if (!count) { setExpMsg('Tidak ada nota pembelian pada rentang ini.'); return; }
+    await downloadXlsx(`ESB Simple Purchase ${exp.from || 'awal'} sd ${exp.to || 'akhir'}.xlsx`, [sheet]);
+    setExpMsg(esbText('nota', 'Purchase', count, sheet.aoa.length - 1, skipped, adjusted));
+  });
 
   const rows = () => (wb ? wb.sheets[sheet] : paste.split(/\r?\n/).map((l) => l.split('\t')));
 
@@ -48,7 +95,7 @@ export default function ImportPage() {
   const fresh = plan?.invoices.filter((i) => !i.exists) || [];
   return (
     <div className="space-y-3">
-      <PageTitle>Import Penjualan dari Sheet</PageTitle>
+      <PageTitle>Import &amp; Export Data</PageTitle>
       <div className="card space-y-3 text-sm">
         <p className="text-xs text-slate-600">Format yang dibaca: baris header berisi <b>Tanggal, No Inv, Nama</b>, lalu pasangan kolom (jumlah, <b>Harga</b>) per barang dengan nama barang di baris atasnya, lalu <b>Total, Tgl Byr, Nominal, Status</b>. 1 baris = 1 invoice; baris yang sudah pernah diimpor dilewati, jadi aman diimpor ulang. <b>Sheet GTA</b> ("SiscaAR Telur - GTA", kolom No Nota Tagihan / NO PO / No Receive) dikenali otomatis — pilih perusahaan GTA di header: Nominal = tagihan (bukan pembayaran), customer cabang Hari-Hari dihitung rumus Hari-Hari (kirim = kg + 2% + susut dari kolom Status, tagihan − 0,25%).</p>
         <div className="flex flex-wrap items-end gap-3">
@@ -70,6 +117,24 @@ export default function ImportPage() {
         {wb && <p className="text-xs">File: <b>{wb.name}</b> <button className="text-sky-700 underline" onClick={() => { setWb(null); reset(); }}>ganti</button></p>}
         <button className="btn-primary" onClick={() => preview(null)} disabled={a.busy || (!wb && !paste.trim())}>Cek dulu (preview)</button>
       </div>
+
+      <div className="card space-y-2 text-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          <b>Export data {company ? `· ${company.code} · ${company.display_name}` : ''}</b>
+          <span className="text-xs text-slate-500">Semua penjualan &amp; pembelian perusahaan ini. Kosongkan tanggal = semua data. File ESB memakai logika yang sama dengan app ESB Telur Template (gabung Sequence No Inv sama, Hari-Hari, dsb).</span>
+        </div>
+        <div className="flex flex-wrap items-end gap-2">
+          <label><span className="lbl">Dari</span><input type="date" className="inp" value={exp.from} onChange={(e) => setExp({ ...exp, from: e.target.value })} /></label>
+          <label><span className="lbl">Sampai</span><input type="date" className="inp" value={exp.to} onChange={(e) => setExp({ ...exp, to: e.target.value })} /></label>
+          <button className="btn-ghost" disabled={ex.busy || (!canS && !canP)} onClick={exportExcelAll} title="Semua penjualan & pembelian → Excel (2 tab)">⬇ Excel</button>
+          {canS && <button className="btn-ghost" disabled={ex.busy} onClick={exportEsbSalesAll} title="Invoice penjualan → file import ESB Simple Sales">⬇ ESB Simple Sales</button>}
+          {canP && <button className="btn-ghost" disabled={ex.busy} onClick={exportEsbPurchaseAll} title="Nota pembelian → file import ESB Simple Purchase">⬇ ESB Simple Purchase</button>}
+          {ex.busy && <span className="text-xs text-slate-500">Menyiapkan…</span>}
+        </div>
+        <ErrorBox error={ex.error} />
+        {expMsg && <div className="rounded border border-emerald-300 bg-emerald-50 p-2 text-xs text-emerald-900">{expMsg}</div>}
+      </div>
+
       <ErrorBox error={a.error} />
 
       {result && (
