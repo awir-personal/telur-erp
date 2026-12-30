@@ -3,13 +3,14 @@ import { get, post, put, del, qs } from '../api';
 import { ErrorBox, Field, Modal, NumInput, PageTitle, useAction, useAuth, useLoad } from '../components/ui';
 import { useConfirm } from '../lib/confirm';
 import { qty } from '../format';
+import WipeData from './WipeData';
 
 const TABS = [['customer', 'Customer'], ['supplier', 'Supplier'], ['items', 'Barang'], ['units', 'Satuan']];
 
 export default function MastersPage() {
-  const { company } = useAuth();
+  const { company, user } = useAuth();
   const showMap = company && company.code !== 'APG'; // Pemetaan APG→GTA hanya relevan di perusahaan GTA
-  const tabs = [...TABS, ...(showMap ? [['mapping', 'Pemetaan APG→GTA']] : [])];
+  const tabs = [...TABS, ...(showMap ? [['mapping', 'Pemetaan APG→GTA']] : []), ...(user?.is_superadmin ? [['wipe', '⚠ Wipe Data']] : [])];
   const [tab, setTab] = useState('customer');
   const cur = tabs.some(([k]) => k === tab) ? tab : 'customer';
   return (
@@ -22,6 +23,7 @@ export default function MastersPage() {
       {cur === 'items' && <Items />}
       {cur === 'units' && <Units />}
       {cur === 'mapping' && <SaleMapping />}
+      {cur === 'wipe' && <WipeData />}
     </div>
   );
 }

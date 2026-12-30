@@ -784,3 +784,35 @@ test('log aktivitas mencatat siapa melakukan apa, tanpa PIN', async () => {
   assert.ok(!JSON.stringify(logs).match(/135790|246813|864209/));
   assert.equal((await call('GET', '/logs', null, S.fin)).status, 403);
 });
+
+// v5.4.0 — fitur Wipe. Taruh PALING AKHIR: menghapus data nyata yang dibangun tes sebelumnya.
+test('wipe: hanya SUPERADMIN, butuh konfirmasi + PIN, hormati ketergantungan', async () => {
+  // Gate akses & konfirmasi
+  assert.equal((await call('GET', '/wipe/preview', null, S.admin)).status, 403);
+  assert.equal((await call('GET', '/wipe/preview', null, S.fin)).status, 403);
+  const pv = await ok(call('GET', '/wipe/preview', null, S.master));
+  assert.equal(typeof pv.counts.penjualan, 'number');
+  assert.equal((await call('POST', '/wipe', { categories: ['penjualan'], confirm: 'HAPUS SEMUA', pin: '135790' }, S.admin)).status, 403);
+  assert.equal((await call('POST', '/wipe', { categories: ['penjualan'], confirm: 'salah', pin: '135790' }, S.master)).status, 400);
+  assert.equal((await call('POST', '/wipe', { categories: ['penjualan'], confirm: 'HAPUS SEMUA', pin: '000000' }, S.master)).status, 400);
+  assert.equal((await call('POST', '/wipe', { categories: [], confirm: 'HAPUS SEMUA', pin: '135790' }, S.master)).status, 400);
+
+  // Graf kecil yang diketahui: 1 nota beli (harus tetap) + 1 nota jual + uang masuk teralokasi (harus hilang)
+  const [cu] = await pool.query("INSERT INTO parties (kind,name,company_id) VALUES ('customer','WipeCust',1)");
+  const [su] = await pool.query("INSERT INTO parties (kind,name,company_id) VALUES ('supplier','WipeSupp',1)");
+  const [si] = await pool.query("INSERT INTO invoices (kind,number,date,party_id,due_date,company_id) VALUES ('sale','WZ-S','2099-01-01',?,'2099-01-31',1)", [cu.insertId]);
+  const [pi] = await pool.query("INSERT INTO invoices (kind,number,date,party_id,due_date,company_id) VALUES ('purchase','WZ-P','2099-01-01',?,'2099-01-31',1)", [su.insertId]);
+  const [sp] = await pool.query("INSERT INTO payments (kind,date,party_id,method,amount,company_id) VALUES ('sale','2099-01-02',?,'cash',1000,1)", [cu.insertId]);
+  await pool.query('INSERT INTO allocations (payment_id,invoice_id,amount) VALUES (?,?,1000)', [sp.insertId, si.insertId]);
+
+  const r = await ok(call('POST', '/wipe', { categories: ['penjualan'], confirm: 'HAPUS SEMUA', pin: '135790' }, S.master));
+  assert.ok(r.wiped.includes('uangmasuk'), 'penjualan menyeret uangmasuk');
+  const [[sale]] = await pool.query("SELECT COUNT(*) n FROM invoices WHERE kind='sale'");
+  const [[spay]] = await pool.query("SELECT COUNT(*) n FROM payments WHERE kind='sale'");
+  const [[pur]] = await pool.query('SELECT id FROM invoices WHERE id = ?', [pi.insertId]);
+  const [[users]] = await pool.query('SELECT COUNT(*) n FROM users');
+  assert.equal(sale.n, 0, 'semua nota jual terhapus');
+  assert.equal(spay.n, 0, 'semua uang masuk terhapus (cascade alokasi)');
+  assert.ok(pur, 'nota beli TETAP');
+  assert.ok(users.n >= 3, 'user tidak tersentuh');
+});
