@@ -7,6 +7,10 @@ import { ErrorBox, Field, Modal, PageTitle, useAction, useAuth, useLoad } from '
 // Katalog (modul→fitur→aksi yang berlaku) datang dari server (GET /roles .catalog) agar selalu sinkron backend.
 const ACTIONS = [['view', 'View'], ['insert', 'Insert'], ['update', 'Update'], ['delete', 'Delete'], ['approve', 'Approve'], ['release', 'Release']];
 
+// Ikon aksi (inline SVG, tanpa dependensi) untuk daftar peran.
+const IconEdit = () => (<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>);
+const IconTrash = () => (<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true"><path d="M3 6h18" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><path d="m6 6 1 14a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-14" /></svg>);
+
 // Matriks izin: baris fitur × kolom aksi. Hanya aksi yang berlaku untuk fitur yang bisa dicentang.
 function PermMatrix({ catalog, selected, mine, toggle }) {
   const Cell = ({ perm }) => {
@@ -79,14 +83,14 @@ export default function RolesPage() {
 
   if (!perms['peran.view']) return <ErrorBox error={{ message: 'Anda tidak punya akses ke kelola peran' }} />;
 
-  // Label fitur (dari katalog) untuk ringkasan daftar peran.
-  const featLabel = {};
-  for (const [, feats] of catalog) for (const [key, label] of feats) featLabel[key] = label;
-  const summarize = (ps) => {
-    if (!ps.length) return '—';
-    const seen = [];
-    for (const p of ps) { const [k] = p.split('.'); if (!seen.includes(k)) seen.push(k); }
-    return seen.map((k) => featLabel[k] || k).join(', ');
+  // Ringkasan izin per MODUL untuk daftar peran: chip "Modul N" (N = jumlah aksi yang diberikan di modul itu).
+  const featMod = {};
+  for (const [mod, feats] of catalog) for (const [key] of feats) featMod[key] = mod;
+  const moduleOrder = catalog.map(([mod]) => mod);
+  const byModule = (ps) => {
+    const cnt = {};
+    for (const p of ps) { const m = featMod[p.split('.')[0]]; if (m) cnt[m] = (cnt[m] || 0) + 1; }
+    return moduleOrder.filter((m) => cnt[m]).map((m) => [m, cnt[m]]);
   };
 
   const open = (r) => setEdit(r ? { id: r.id, name: r.name, perms: new Set(r.perms) } : { name: '', perms: new Set() });
@@ -115,21 +119,51 @@ export default function RolesPage() {
       <PageTitle right={perms['peran.insert'] && <button className="btn-primary" onClick={() => open(null)}>+ Peran</button>}>Master Peran (Role)</PageTitle>
       <p className="mb-3 rounded bg-sky-50 p-2 text-xs text-sky-800">Peran menentukan apa yang boleh dilakukan tiap user, per fitur dan per aksi (<b>View·Insert·Update·Delete·Approve·Release</b>). Tidak ada peran yang dikunci di kode. Selalu ada 1 user <b>⭐ SUPERADMIN</b> yang tak bisa dihapus/dinonaktifkan. Anda hanya bisa memberikan izin yang Anda sendiri punya, dan tidak bisa mengubah izin peran Anda sendiri.</p>
       <ErrorBox error={a.error || q.error} />
-      <div className="overflow-x-auto rounded border border-slate-300 bg-white">
-        <table className="sheet w-full border-collapse">
-          <thead><tr><th>Peran</th><th>Izin</th><th>Dipakai</th><th>Aksi</th></tr></thead>
-          <tbody>
-            {roles.map((r) => (
-              <tr key={r.id}>
-                <td className="font-medium">{r.name}{r.id === user.role_id && <span className="ml-1 text-[11px] text-slate-500">(peran Anda)</span>}</td>
-                <td className="max-w-[520px] text-xs text-slate-600" title={r.perms.join(', ')}>{r.perms.length ? <>{summarize(r.perms)} <span className="text-slate-400">({r.perms.length} izin)</span></> : <span className="text-slate-400">—</span>}</td>
-                <td className="text-center">{r.users}</td>
-                <td className="space-x-2">
-                  <button className="text-sky-700 underline disabled:text-slate-300 disabled:no-underline" onClick={() => open(r)} disabled={!perms['peran.update'] || r.id === user.role_id} title={r.id === user.role_id ? 'Tidak bisa mengubah peran sendiri' : ''}>edit</button>
-                  <button className="text-red-600 underline disabled:text-slate-300 disabled:no-underline" onClick={() => remove(r)} disabled={!perms['peran.delete'] || r.users > 0 || r.id === user.role_id} title={r.users > 0 ? 'Masih dipakai user' : ''}>hapus</button>
-                </td>
-              </tr>
-            ))}
+      <div className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
+        <table className="w-full table-fixed border-collapse text-sm">
+          <colgroup><col className="w-44" /><col /><col className="w-20" /><col className="w-24" /></colgroup>
+          <thead>
+            <tr className="bg-slate-50 text-left text-xs text-slate-500 dark:bg-slate-900/40 dark:text-slate-400">
+              <th className="px-3 py-2 font-medium">Peran</th>
+              <th className="px-3 py-2 font-medium">Izin per modul</th>
+              <th className="px-3 py-2 text-center font-medium">Dipakai</th>
+              <th className="px-3 py-2 text-center font-medium">Aksi</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+            {roles.map((r) => {
+              const mods = byModule(r.perms);
+              const mine = r.id === user.role_id;
+              return (
+                <tr key={r.id} className="align-middle">
+                  <td className="px-3 py-2.5">
+                    <div className="font-medium text-slate-800 dark:text-slate-100">{r.name}</div>
+                    {mine && <div className="text-[11px] text-slate-400">(peran Anda)</div>}
+                  </td>
+                  <td className="px-3 py-2.5">
+                    {mods.length ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {mods.map(([m, c]) => (
+                          <span key={m} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                            {m}<span className="font-medium text-slate-400">{c}</span>
+                          </span>
+                        ))}
+                        <span className="text-[11px] text-slate-400">· {r.perms.length} izin</span>
+                      </div>
+                    ) : <span className="text-slate-400">—</span>}
+                  </td>
+                  <td className="px-3 py-2.5 text-center tabular-nums">{r.users}</td>
+                  <td className="px-3 py-2.5">
+                    <div className="flex justify-center gap-1.5">
+                      <button type="button" aria-label="Edit peran" title={mine ? 'Tidak bisa mengubah peran sendiri' : 'Edit'} onClick={() => open(r)} disabled={!perms['peran.update'] || mine}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-300 text-sky-700 transition enabled:hover:bg-slate-50 disabled:border-slate-200 disabled:text-slate-300 dark:border-slate-600 dark:text-sky-400 dark:enabled:hover:bg-slate-700 dark:disabled:border-slate-700 dark:disabled:text-slate-600"><IconEdit /></button>
+                      <button type="button" aria-label="Hapus peran" title={r.users > 0 ? 'Masih dipakai user' : mine ? 'Tidak bisa menghapus peran sendiri' : 'Hapus'} onClick={() => remove(r)} disabled={!perms['peran.delete'] || r.users > 0 || mine}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-300 text-red-600 transition enabled:hover:bg-red-50 disabled:border-slate-200 disabled:text-slate-300 dark:border-slate-600 dark:text-red-400 dark:enabled:hover:bg-slate-700 dark:disabled:border-slate-700 dark:disabled:text-slate-600"><IconTrash /></button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
