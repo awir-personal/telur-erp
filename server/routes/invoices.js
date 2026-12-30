@@ -140,17 +140,30 @@ module.exports = function invoiceRoutes(pool) {
       .map(({ lines, ...x }) => x));
   });
 
+  // Gerbang SEMUA perubahan dokumen (edit isi, penyesuaian, write-off, hapus) mengikuti status workflow:
+  //  - draft   : butuh izin dasar operasi (draftPerm: <feat>.update / .delete); null bila route sudah requirePerm.
+  //  - manager : sudah di-ACC Manager → HANYA pemegang <feat>.approve / .release (Manager/CEO). Admin diblokir;
+  //              untuk mengedit sebagai admin, Manager harus batalkan persetujuan dulu (kembali ke draft).
+  //  - ceo     : terkunci → hanya <feat>.release (CEO).
+  const assertCanMutate = (req, inv, draftPerm) => {
+    const feat = FEAT[inv.kind];
+    if (isLocked(inv)) {
+      if (!can(req.user, `${feat}.release`)) throw new HttpError(403, 'Dokumen sudah dikunci CEO — hanya CEO yang bisa mengubah');
+    } else if (inv.wf_mgr_at) {
+      if (!can(req.user, `${feat}.approve`) && !can(req.user, `${feat}.release`))
+        throw new HttpError(403, 'Dokumen sudah disetujui Manager — hanya Manager/CEO yang bisa mengubah. Batalkan persetujuan Manager dulu bila perlu diedit sebagai admin.');
+    } else if (draftPerm && !can(req.user, draftPerm)) {
+      throw new HttpError(403, 'Anda tidak punya akses untuk mengubah dokumen ini');
+    }
+  };
+
   async function save(req, res, id) {
     const b = req.body;
     const before = id ? await getInvoice(pool, req.cid, id) : null;
     const kind = id ? before.kind : b.kind;
     if (!KIND[kind]) throw bad('Jenis invoice tidak valid');
-    // Hak edit mengikuti status workflow: dokumen terkunci (sudah divalidasi CEO) hanya boleh diubah pemegang <kind>.release;
-    // selain itu butuh <kind>.update. (Create dijaga needBodyKind('insert') di route.)
-    if (id) {
-      if (isLocked(before)) { if (!can(req.user, `${FEAT[kind]}.release`)) throw new HttpError(403, 'Dokumen sudah dikunci CEO — hanya CEO yang bisa mengubah'); }
-      else if (!can(req.user, `${FEAT[kind]}.update`)) throw new HttpError(403, 'Anda tidak punya akses untuk mengubah invoice');
-    }
+    // Hak edit mengikuti status workflow (lihat assertCanMutate). Create dijaga needBodyKind('insert') di route.
+    if (id) assertCanMutate(req, before, `${FEAT[kind]}.update`);
     // Validasi dasar lebih dulu.
     reqDate(b.date);
     await getParty(pool, req.cid, kind, b.party_id);
@@ -188,8 +201,7 @@ module.exports = function invoiceRoutes(pool) {
 
   r.delete('/invoices/:id', async (req, res) => {
     const inv = await getInvoice(pool, req.cid, req.params.id);
-    if (isLocked(inv)) { if (!can(req.user, `${FEAT[inv.kind]}.release`)) throw new HttpError(403, 'Dokumen sudah dikunci CEO — hanya CEO yang bisa menghapus'); }
-    else assertKind(req, inv.kind, 'delete');
+    assertCanMutate(req, inv, `${FEAT[inv.kind]}.delete`);
     if (inv.paid !== 0) throw bad('Invoice sudah ada pembayaran — hapus/ubah alokasi pembayarannya dulu');
     await pool.query('DELETE FROM invoices WHERE id = ?', [inv.id]);
     await log(pool, req.user, 'delete', `invoice_${inv.kind}`, inv.id, { number: inv.number, party: inv.party_name, total: inv.total, lines: inv.lines.map(slim) });
@@ -262,10 +274,8 @@ module.exports = function invoiceRoutes(pool) {
   });
 
   // ===== Penyesuaian (retur, susut, pembulatan, diskon, lainnya) =====
-  // Dokumen terkunci CEO hanya boleh diubah pemegang approve_ceo (write-off/penyesuaian termasuk "mengubah").
-  const assertCanEditLocked = (req, inv) => {
-    if (isLocked(inv) && !can(req.user, `${FEAT[inv.kind]}.release`)) throw new HttpError(403, 'Dokumen sudah dikunci CEO — hanya CEO yang bisa mengubah');
-  };
+  // Perubahan penyesuaian/write-off memakai assertCanMutate — gerbang workflow yang sama dengan edit invoice
+  // (draft: izin dasar; disetujui Manager: hanya Manager/CEO; terkunci CEO: hanya CEO).
   async function addAdjustment(req, inv, a) {
     const [ins] = await pool.query('INSERT INTO adjustments SET ?', [{ invoice_id: inv.id, created_by: req.user.id, ...a }]);
     await clearApprovals(pool, inv.id); // menambah penyesuaian = mengubah dokumen → kembali ke draft
@@ -275,7 +285,7 @@ module.exports = function invoiceRoutes(pool) {
 
   r.post('/invoices/:id/adjustments', requirePerm('penyesuaian.insert'), async (req, res) => {
     const inv = await getInvoice(pool, req.cid, req.params.id);
-    assertCanEditLocked(req, inv);
+    assertCanMutate(req, inv);
     const b = req.body;
     if (!ADJ_TYPES.includes(b.type)) throw bad('Jenis penyesuaian tidak valid');
     const id = await addAdjustment(req, inv, {
@@ -290,7 +300,7 @@ module.exports = function invoiceRoutes(pool) {
   r.post('/invoices/:id/round', requirePerm('penyesuaian.insert'), async (req, res) => {
     const inv = await getInvoice(pool, req.cid, req.params.id);
     if (inv.outstanding === 0) throw bad('Tidak ada selisih');
-    assertCanEditLocked(req, inv);
+    assertCanMutate(req, inv);
     const amount = inv.outstanding;
     if (Math.abs(amount) > WRITEOFF_APPROVAL_LIMIT && !can(req.user, 'penyesuaian.release'))
       throw new HttpError(403, `Write-off Rp ${amount} melebihi ambang Rp ${WRITEOFF_APPROVAL_LIMIT} — hanya CEO (penyesuaian.release) yang boleh.`);
@@ -303,7 +313,7 @@ module.exports = function invoiceRoutes(pool) {
   // Samakan dengan total sheet: tambah penyesuaian sebesar selisih import, wajib dengan alasan.
   r.post('/invoices/:id/accept-import-total', requirePerm('penyesuaian.insert'), async (req, res) => {
     const inv = await getInvoice(pool, req.cid, req.params.id);
-    assertCanEditLocked(req, inv);
+    assertCanMutate(req, inv);
     if (!inv.importDiff) throw bad('Tidak ada selisih import');
     const note = optStr(req.body.note);
     if (!note) throw bad('Alasan wajib diisi');
@@ -313,9 +323,9 @@ module.exports = function invoiceRoutes(pool) {
   });
 
   r.delete('/adjustments/:id', requirePerm('penyesuaian.delete'), async (req, res) => {
-    const [[a]] = await pool.query('SELECT a.*, i.kind, i.wf_ceo_at FROM adjustments a JOIN invoices i ON i.id = a.invoice_id WHERE a.id = ? AND i.company_id = ?', [req.params.id, req.cid]);
+    const [[a]] = await pool.query('SELECT a.*, i.kind, i.wf_mgr_at, i.wf_ceo_at FROM adjustments a JOIN invoices i ON i.id = a.invoice_id WHERE a.id = ? AND i.company_id = ?', [req.params.id, req.cid]);
     if (!a) throw new HttpError(404, 'Penyesuaian tidak ditemukan');
-    assertCanEditLocked(req, { wf_ceo_at: a.wf_ceo_at, kind: a.kind });
+    assertCanMutate(req, { wf_mgr_at: a.wf_mgr_at, wf_ceo_at: a.wf_ceo_at, kind: a.kind });
     await pool.query('DELETE FROM adjustments WHERE id = ?', [a.id]);
     await clearApprovals(pool, a.invoice_id); // menghapus penyesuaian = mengubah dokumen → kembali ke draft
     await log(pool, req.user, 'delete_adjust', `invoice_${a.kind}`, a.invoice_id, { type: a.type, amount: a.amount, note: a.note });

@@ -336,6 +336,61 @@ test('Workflow #1: edit invoice lunas (total ≥ terbayar) langsung berlaku; ran
   assert.equal((await ok(call('GET', `/invoices/${inv.id}`, null, S.fin))).wf_status, 'draft'); // edit mereset persetujuan
 });
 
+test('Workflow #1b: setelah disetujui Manager, admin/finance TAK bisa mengubah dokumen; Manager/CEO bisa; batalkan persetujuan membukanya lagi', async () => {
+  const body = { kind: 'sale', date: '2099-09-01', party_id: S.cust, lines: [{ item_id: S.curah, unit_id: S.kg, qty: 10, price: 20000 }] };
+  const edit = { ...body, notes: 'ubah', lines: [{ item_id: S.curah, unit_id: S.kg, qty: 10, price: 21000 }] };
+  const inv = await ok(call('POST', '/invoices', body, S.admin));
+  // draft: admin boleh edit, finance boleh tambah penyesuaian
+  await ok(call('PUT', `/invoices/${inv.id}`, edit, S.admin));
+  const adj = (await ok(call('POST', `/invoices/${inv.id}/adjustments`, { date: '2099-09-01', type: 'diskon', amount: -1000, note: 'diskon uji' }, S.fin))).id;
+
+  // Manager (master pegang approve) menyetujui → status 'manager'
+  await ok(call('POST', `/invoices/${inv.id}/approve-manager`, {}, S.master));
+  assert.equal((await ok(call('GET', `/invoices/${inv.id}`, null, S.fin))).wf_status, 'manager');
+
+  // INTI v5.6: begitu disetujui Manager, admin & finance tak boleh mengubah LEWAT CELAH MANA PUN
+  assert.equal((await call('PUT', `/invoices/${inv.id}`, edit, S.admin)).status, 403);            // edit isi
+  assert.equal((await call('DELETE', `/invoices/${inv.id}`, null, S.admin)).status, 403);         // hapus invoice
+  assert.equal((await call('POST', `/invoices/${inv.id}/adjustments`, { date: '2099-09-01', type: 'diskon', amount: -500, note: 'x' }, S.fin)).status, 403); // tambah penyesuaian
+  assert.equal((await call('POST', `/invoices/${inv.id}/round`, {}, S.fin)).status, 403);         // pembulatan/write-off
+  assert.equal((await call('DELETE', `/adjustments/${adj}`, null, S.fin)).status, 403);           // hapus penyesuaian
+  assert.equal((await ok(call('GET', `/invoices/${inv.id}`, null, S.fin))).wf_status, 'manager'); // tak ada yang berubah
+
+  // Pengecualian: Manager/CEO (master) boleh ubah langsung; edit mereset ke draft
+  await ok(call('PUT', `/invoices/${inv.id}`, { ...edit, notes: 'oleh atasan' }, S.master));
+  assert.equal((await ok(call('GET', `/invoices/${inv.id}`, null, S.fin))).wf_status, 'draft');
+
+  // Jalan keluar: setujui lagi → admin tetap diblokir → Manager batalkan persetujuan → admin boleh edit lagi
+  await ok(call('POST', `/invoices/${inv.id}/approve-manager`, {}, S.master));
+  assert.equal((await call('PUT', `/invoices/${inv.id}`, edit, S.admin)).status, 403);
+  await ok(call('POST', `/invoices/${inv.id}/unapprove-manager`, {}, S.master));
+  assert.equal((await ok(call('GET', `/invoices/${inv.id}`, null, S.fin))).wf_status, 'draft');
+  await ok(call('PUT', `/invoices/${inv.id}`, edit, S.admin)); // kembali bisa diedit admin
+});
+
+test('Inline (v5.7): edit 1 sel lewat PUT mempertahankan nomor, jatuh tempo & baris lain; qty 0 membuang barang', async () => {
+  // Kontrak yang diandalkan editor sel di daftar: kirim ulang seluruh baris + field head dari data baris.
+  const number = 'INLINE-1', due = '2099-10-20';
+  const body = { kind: 'sale', number, date: '2099-10-01', due_date: due, po_ref: 'PO-9', notes: 'catatan', party_id: S.cust,
+    lines: [{ item_id: S.curah, unit_id: S.kg, qty: 10, price: 20000 }, { item_id: S.putih, unit_id: S.ikat, qty: 2, price: 5000 }] };
+  const inv = await ok(call('POST', '/invoices', body, S.admin));
+  const keep = { date: body.date, party_id: S.cust, due_date: due, number, po_ref: 'PO-9', notes: 'catatan' };
+  // "edit sel harga curah": baris putih tetap dikirim apa adanya
+  await ok(call('PUT', `/invoices/${inv.id}`, { ...keep, lines: [{ item_id: S.curah, unit_id: S.kg, qty: 10, price: 25000 }, { item_id: S.putih, unit_id: S.ikat, qty: 2, price: 5000 }] }, S.admin));
+  const d1 = await ok(call('GET', `/invoices/${inv.id}`, null, S.admin));
+  assert.equal(d1.number, number);                              // nomor tak berubah
+  assert.equal(d1.due_date, due);                               // jatuh tempo tak di-reset
+  assert.equal(d1.lines.length, 2);                             // baris lain tetap ada
+  assert.equal(Number(d1.lines.find((l) => l.item_id === S.curah).price), 25000); // sel yang diedit berubah
+  assert.equal(Number(d1.lines.find((l) => l.item_id === S.putih).price), 5000);  // baris lain utuh
+  assert.equal(Number(d1.total), 10 * 25000 + 2 * 5000);        // total dihitung ulang
+  // "qty 0 = buang barang": frontend tak menyertakan baris putih
+  await ok(call('PUT', `/invoices/${inv.id}`, { ...keep, lines: [{ item_id: S.curah, unit_id: S.kg, qty: 10, price: 25000 }] }, S.admin));
+  const d2 = await ok(call('GET', `/invoices/${inv.id}`, null, S.admin));
+  assert.equal(d2.lines.length, 1);
+  assert.ok(d2.lines.find((l) => l.item_id === S.curah) && !d2.lines.find((l) => l.item_id === S.putih));
+});
+
 test('Workflow #2: write-off > Rp100.000 butuh CEO; ≤ ambang cukup adjust; dokumen terkunci butuh CEO', async () => {
   // outstanding 150.000 (>100rb): finance (adjust, tanpa approve_ceo) → 403; master (approve_ceo) → berlaku
   const big = await ok(call('POST', '/invoices', { kind: 'sale', date: '2099-08-10', party_id: S.cust, lines: [{ item_id: S.curah, unit_id: S.kg, qty: 10, price: 15000 }] }, S.admin));

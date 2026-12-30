@@ -30,9 +30,13 @@ export default function InvoiceDetail() {
   // Izin granular per-jenis (v5.5.0): penjualan.* / pembelian.* ; uang masuk/keluar untuk pembayaran.
   const F = isSale ? 'penjualan' : 'pembelian';
   const PAY = isSale ? 'uangmasuk' : 'uangkeluar';
-  // Hak sesuai status workflow: dokumen terkunci (divalidasi CEO) hanya bisa diubah pemegang <jenis>.release.
-  const canEditHead = d.wf_locked ? perms[`${F}.release`] : perms[`${F}.update`];
-  const canAdjust = perms['penyesuaian.insert'] && (!d.wf_locked || perms[`${F}.release`]);
+  // Hak mengubah sesuai status workflow (mirror backend assertCanMutate):
+  //  terkunci CEO → hanya <jenis>.release; disetujui Manager → hanya Manager/CEO (approve/release); draft → izin dasar.
+  const wfAllowsMutate = d.wf_locked ? perms[`${F}.release`]
+    : d.wf_status === 'manager' ? (perms[`${F}.approve`] || perms[`${F}.release`])
+    : true;
+  const canEditHead = d.wf_status === 'draft' ? perms[`${F}.update`] : wfAllowsMutate;
+  const canAdjust = perms['penyesuaian.insert'] && wfAllowsMutate;
   const wfAct = (url, q) => a.run(async () => { if (q && !await confirm(q)) return; await post(`/invoices/${id}/${url}`, {}); reload(); });
 
   const roundIt = () => a.run(async () => {
@@ -119,7 +123,7 @@ export default function InvoiceDetail() {
             <div className="flex flex-col gap-2 sm:flex-row">
               <input className="inp flex-1" placeholder="Justifikasi, mis. ongkir tidak tercatat di kolom" value={note} onChange={(e) => setDiffNote(e.target.value)} />
               <button className="btn-ghost" onClick={saveDiffNote} disabled={a.busy}>Simpan justifikasi</button>
-              {perms['penyesuaian.insert'] && d.diffOpen && <button className="btn-primary" onClick={acceptSheet} disabled={a.busy}>Samakan dengan total sheet</button>}
+              {canAdjust && d.diffOpen && <button className="btn-primary" onClick={acceptSheet} disabled={a.busy}>Samakan dengan total sheet</button>}
             </div>
           )}
         </div>
