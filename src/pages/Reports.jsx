@@ -21,15 +21,17 @@ export default function ReportsPage() {
       <div className="no-print mb-3 flex gap-1 overflow-x-auto border-b border-slate-200">
         {TABS.map(([k, v]) => <button key={k} className={`whitespace-nowrap px-3 py-1.5 text-sm ${tab === k ? 'border-b-2 border-brand-600 font-semibold' : 'text-slate-600'}`} onClick={() => setTab(k)}>{v}</button>)}
       </div>
-      {tab === 'piutang' && <Aging kind="sale" />}
-      {tab === 'hutang' && <Aging kind="purchase" />}
-      {tab === 'margin' && <Margin />}
-      {tab === 'stok' && <Stock />}
-      {tab === 'labarugi' && <ProfitLoss />}
-      {tab === 'neraca' && <BalanceSheet />}
-      {tab === 'aruskas' && <CashFlow />}
-      {tab === 'jurnal' && <Journal />}
-      {tab === 'bukubesar' && <Ledger />}
+      {TABS.length > 0 && <>
+        {tab === 'piutang' && <Aging kind="sale" />}
+        {tab === 'hutang' && <Aging kind="purchase" />}
+        {tab === 'margin' && <Margin />}
+        {tab === 'stok' && <Stock />}
+        {tab === 'labarugi' && <ProfitLoss />}
+        {tab === 'neraca' && <BalanceSheet />}
+        {tab === 'aruskas' && <CashFlow />}
+        {tab === 'jurnal' && <Journal />}
+        {tab === 'bukubesar' && <Ledger />}
+      </>}
     </div>
   );
 }

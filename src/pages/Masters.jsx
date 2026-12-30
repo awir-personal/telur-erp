@@ -13,7 +13,7 @@ export default function MastersPage() {
     perms['customer.view'] && ['customer', 'Customer'],
     perms['supplier.view'] && ['supplier', 'Supplier'],
     perms['barang.view'] && ['items', 'Barang'],
-    perms['satuan.view'] && ['satuan', 'Satuan'],
+    perms['satuan.view'] && ['units', 'Satuan'],
     showMap && perms['pemetaan.view'] && ['mapping', 'Pemetaan APG→GTA'],
     user?.is_superadmin && ['wipe', '⚠ Wipe Data'],
   ].filter(Boolean);
