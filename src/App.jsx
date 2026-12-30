@@ -7,7 +7,6 @@ import { LoginPage, ForcedChangePin } from './pages/Login';
 import InvoicesPage from './pages/Invoices';
 import InvoiceForm from './pages/InvoiceForm';
 import InvoiceDetail from './pages/InvoiceDetail';
-import PaymentsPage from './pages/Payments';
 import ReportsPage from './pages/Reports';
 import MastersPage from './pages/Masters';
 import UsersPage from './pages/Users';
@@ -75,9 +74,7 @@ export default function App() {
     ['/dashboard', 'Dashboard'],
     ['/penjualan', 'Penjualan'],
     ['/pembelian', 'Pembelian'],
-    p.payment && ['/uang-masuk', 'Uang Masuk'],
-    p.payment && ['/uang-keluar', 'Uang Keluar'],
-    p.cash && ['/kas', 'Kas & Bank'],
+    (p.cash || p.payment) && ['/kas', 'Kas & Bank'],
     ['/laporan', 'Laporan'],
     (p.approve_manager || p.approve_ceo) && ['/persetujuan', 'Persetujuan'],
     p.master && ['/master', 'Master'],
@@ -143,11 +140,11 @@ export default function App() {
             <Route path="/invoice/:id/cetak" element={<InvoicePrint />} />
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/kas" element={<KasBank />} />
-            <Route path="/uang-masuk" element={<PaymentsPage kind="sale" />} />
-            <Route path="/uang-keluar" element={<PaymentsPage kind="purchase" />} />
-            {/* alamat lama tetap bisa dibuka (bookmark) */}
-            <Route path="/penerimaan" element={<Navigate to="/uang-masuk" replace />} />
-            <Route path="/pembayaran" element={<Navigate to="/uang-keluar" replace />} />
+            {/* Uang Masuk/Keluar kini tab di dalam Kas & Bank — alamat lama tetap bisa dibuka (bookmark) */}
+            <Route path="/uang-masuk" element={<Navigate to="/kas?tab=uangmasuk" replace />} />
+            <Route path="/uang-keluar" element={<Navigate to="/kas?tab=uangkeluar" replace />} />
+            <Route path="/penerimaan" element={<Navigate to="/kas?tab=uangmasuk" replace />} />
+            <Route path="/pembayaran" element={<Navigate to="/kas?tab=uangkeluar" replace />} />
             <Route path="/laporan" element={<ReportsPage />} />
             <Route path="/master" element={<MastersPage />} />
             <Route path="/import" element={<ImportPage />} />

@@ -4,19 +4,28 @@ import PaymentForm from '../components/PaymentForm';
 import { ErrorBox, PageTitle, useAuth, useLoad } from '../components/ui';
 import { METHOD, firstOfMonth, rp, tgl, today } from '../format';
 
-export default function PaymentsPage({ kind }) {
+// `embedded` = dirender sebagai tab di dalam Kas & Bank (sejak v5.3): pakai header ringkas, bukan judul halaman penuh.
+export default function PaymentsPage({ kind, embedded }) {
   const { perms } = useAuth();
   const isSale = kind === 'sale';
   const [f, setF] = useState({ from: firstOfMonth(), to: today(), unallocated: '' });
   const [modal, setModal] = useState(null);
   const list = useLoad(() => get('/payments' + qs({ kind, ...f })), [kind, f.from, f.to, f.unallocated]);
   const rows = list.data || [];
+  const addBtn = perms.payment && <button className="btn-primary" onClick={() => setModal({})}>+ {isSale ? 'Catat uang masuk' : 'Catat uang keluar'}</button>;
 
   return (
     <div>
-      <PageTitle right={perms.payment && <button className="btn-primary" onClick={() => setModal({})}>+ {isSale ? 'Catat uang masuk' : 'Catat uang keluar'}</button>}>
-        {isSale ? 'Uang Masuk' : 'Uang Keluar'} <span className="text-sm font-normal text-slate-500">{isSale ? 'dari customer' : 'ke supplier'}</span>
-      </PageTitle>
+      {embedded ? (
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <p className="text-sm text-slate-500">{isSale ? 'Pembayaran dari customer' : 'Pembayaran ke supplier'}</p>
+          {addBtn}
+        </div>
+      ) : (
+        <PageTitle right={addBtn}>
+          {isSale ? 'Uang Masuk' : 'Uang Keluar'} <span className="text-sm font-normal text-slate-500">{isSale ? 'dari customer' : 'ke supplier'}</span>
+        </PageTitle>
+      )}
       <div className="card mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
         <label><span className="lbl">Dari</span><input type="date" className="inp" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></label>
         <label><span className="lbl">Sampai</span><input type="date" className="inp" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></label>
@@ -42,7 +51,7 @@ export default function PaymentsPage({ kind }) {
             <td className="text-right">{rp(rows.reduce((s, p) => s + p.unallocated, 0))}</td><td colSpan={2} /></tr></tfoot>}
         </table>
       </div>
-      <p className="mt-2 text-xs text-slate-500">Satu pembayaran bisa dibagi ke beberapa invoice, dan satu invoice bisa dibayar beberapa kali. Saldo belum dialokasi bisa dialokasikan nanti lewat klik baris.{!isSale && ' Biaya operasional (ongkir, gaji, sewa, dll.) dicatat di Kas & Bank, bukan di sini.'}</p>
+      <p className="mt-2 text-xs text-slate-500">Satu pembayaran bisa dibagi ke beberapa invoice, dan satu invoice bisa dibayar beberapa kali. Saldo belum dialokasi bisa dialokasikan nanti lewat klik baris.{!isSale && ' Biaya operasional (ongkir, gaji, sewa, dll.) dicatat di tab Biaya / Pemasukan / Transfer, bukan di tab ini.'}</p>
       {modal && <PaymentForm kind={kind} paymentId={modal.paymentId} partyId={modal.partyId} onClose={() => setModal(null)} onSaved={() => { setModal(null); list.reload(); }} />}
     </div>
   );

@@ -1,27 +1,40 @@
 import React, { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { del, get, post, put, qs } from '../api';
 import { ErrorBox, Field, Modal, NumInput, PageTitle, useAction, useAuth, useLoad } from '../components/ui';
 import { useConfirm } from '../lib/confirm';
 import { downloadXlsx, xlDate } from '../lib/excel';
 import { firstOfMonth, rp, tgl, today } from '../format';
 import Recon from './Recon';
+import PaymentsPage from './Payments';
 
-const TABS = [['saldo', 'Saldo & Buku Rekening'], ['txn', 'Biaya / Pemasukan / Transfer'], ['rekon', 'Rekonsiliasi Bank'], ['master', 'Rekening & Kategori']];
+// v5.3: Uang Masuk & Uang Keluar digabung jadi tab di sini (keputusan user). Tab pembayaran
+// disaring izin `payment`, tab kas oleh `cash`; menu "Kas & Bank" tampil kalau punya salah satu.
+const PAY_TABS = [['uangmasuk', 'Uang Masuk'], ['uangkeluar', 'Uang Keluar']];
+const CASH_TABS = [['saldo', 'Saldo & Buku Rekening'], ['txn', 'Biaya / Pemasukan / Transfer'], ['rekon', 'Rekonsiliasi Bank'], ['master', 'Rekening & Kategori']];
 const KIND = { biaya: 'Biaya', pemasukan: 'Pemasukan lain', modal: 'Setoran modal', prive: 'Penarikan pemilik', transfer: 'Transfer antar rekening' };
 const OUT = ['biaya', 'prive'];
 
 export default function KasBank() {
-  const [tab, setTab] = useState('saldo');
+  const { perms } = useAuth();
+  const [sp, setSp] = useSearchParams();
+  const tabs = [...(perms.payment ? PAY_TABS : []), ...(perms.cash ? CASH_TABS : [])];
+  const tab = tabs.some(([k]) => k === sp.get('tab')) ? sp.get('tab') : tabs[0]?.[0];
+  const setTab = (k) => setSp(k === tabs[0]?.[0] ? {} : { tab: k }, { replace: true });
   return (
     <div>
       <PageTitle>Kas & Bank</PageTitle>
-      <div className="mb-3 flex gap-1 overflow-x-auto border-b border-slate-200">
-        {TABS.map(([k, v]) => <button key={k} className={`whitespace-nowrap px-3 py-1.5 text-sm ${tab === k ? 'border-b-2 border-brand-600 font-semibold' : 'text-slate-500'}`} onClick={() => setTab(k)}>{v}</button>)}
-      </div>
-      {tab === 'saldo' && <Saldo />}
-      {tab === 'txn' && <Txns />}
-      {tab === 'rekon' && <Recon embedded />}
-      {tab === 'master' && <Master />}
+      {!tabs.length ? <p className="text-sm text-slate-500">Anda tidak punya akses ke Kas &amp; Bank.</p> : (<>
+        <div className="mb-3 flex gap-1 overflow-x-auto border-b border-slate-200">
+          {tabs.map(([k, v]) => <button key={k} className={`whitespace-nowrap px-3 py-1.5 text-sm ${tab === k ? 'border-b-2 border-brand-600 font-semibold' : 'text-slate-500'}`} onClick={() => setTab(k)}>{v}</button>)}
+        </div>
+        {tab === 'uangmasuk' && <PaymentsPage kind="sale" embedded />}
+        {tab === 'uangkeluar' && <PaymentsPage kind="purchase" embedded />}
+        {tab === 'saldo' && <Saldo />}
+        {tab === 'txn' && <Txns />}
+        {tab === 'rekon' && <Recon embedded />}
+        {tab === 'master' && <Master />}
+      </>)}
     </div>
   );
 }
@@ -58,7 +71,7 @@ function Saldo() {
             </button>
           ))}
           <div className="card"><div className="text-xs text-slate-500">Total semua rekening</div><div className="text-xl font-bold">{rp(b.total)}</div>
-            {b.paymentsWithoutAccount.count > 0 && <div className="mt-1 text-[11px] text-amber-700">{b.paymentsWithoutAccount.count} pembayaran belum dipilih rekeningnya (netto {rp(b.paymentsWithoutAccount.net)}). Isi di menu Uang Masuk / Uang Keluar agar saldo akurat.</div>}
+            {b.paymentsWithoutAccount.count > 0 && <div className="mt-1 text-[11px] text-amber-700">{b.paymentsWithoutAccount.count} pembayaran belum dipilih rekeningnya (netto {rp(b.paymentsWithoutAccount.net)}). Isi di tab Uang Masuk / Uang Keluar agar saldo akurat.</div>}
           </div>
         </div>
       )}
