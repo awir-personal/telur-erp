@@ -816,3 +816,14 @@ test('wipe: hanya SUPERADMIN, butuh konfirmasi + PIN, hormati ketergantungan', a
   assert.ok(pur, 'nota beli TETAP');
   assert.ok(users.n >= 3, 'user tidak tersentuh');
 });
+
+test('wipe: pulihkan master default — SUPERADMIN, aditif & idempoten', async () => {
+  assert.equal((await call('POST', '/wipe/restore-defaults', {}, S.admin)).status, 403);
+  const r = await ok(call('POST', '/wipe/restore-defaults', {}, S.master));
+  assert.equal(typeof r.created.units, 'number');
+  assert.equal(r.created.units, 0, 'DB sudah punya default → tidak menambah (idempoten)');
+  const [[u]] = await pool.query('SELECT COUNT(*) n FROM units');
+  const [[bad]] = await pool.query('SELECT COUNT(*) n FROM items i LEFT JOIN units x ON i.default_unit_id = x.id WHERE x.id IS NULL');
+  assert.ok(u.n >= 5, 'satuan default tetap ada');
+  assert.equal(bad.n, 0, 'tidak ada barang dengan satuan menggantung');
+});

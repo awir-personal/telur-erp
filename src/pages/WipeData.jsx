@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { get, post, getToken } from '../api';
 import { ErrorBox, useAction, useLoad } from '../components/ui';
+import { useConfirm } from '../lib/confirm';
 
 // Daftar kategori + grup tampilan. Harus konsisten dengan server/routes/wipe.js.
 const CATS = [
@@ -43,13 +44,16 @@ function pulledBy(key, checkedKeys) {
 
 export default function WipeData() {
   const pv = useLoad(() => get('/wipe/preview'), []);
+  const confirmDlg = useConfirm();
   const [checked, setChecked] = useState({});
   const [backedUp, setBackedUp] = useState(false);
   const [confirm, setConfirm] = useState('');
   const [pin, setPin] = useState('');
   const [result, setResult] = useState(null);
+  const [restored, setRestored] = useState(null);
   const bk = useAction();
   const a = useAction();
+  const rs = useAction();
 
   const counts = pv.data?.counts || {};
   const base = useMemo(() => Object.keys(checked).filter((k) => checked[k]), [checked]);
@@ -71,6 +75,12 @@ export default function WipeData() {
   const execute = () => a.run(async () => {
     const r = await post('/wipe', { categories: [...eff], confirm, pin });
     setResult(r); setChecked({}); setConfirm(''); setPin(''); setBackedUp(false); pv.reload();
+  });
+
+  const restoreDefaults = () => rs.run(async () => {
+    if (!await confirmDlg('Pulihkan satuan, barang, kategori kas, dan rekening Kas Tunai bawaan? Yang sudah ada dilewati (aman diulang).')) return;
+    const r = await post('/wipe/restore-defaults', {});
+    setRestored(r.created); pv.reload();
   });
 
   return (
@@ -141,6 +151,19 @@ export default function WipeData() {
           </ul>
         </div>
       )}
+
+      {/* Pulihkan master default — aditif, aman diulang (tidak menghapus apa pun) */}
+      <div className="mt-2 rounded-lg border border-slate-300 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/60">
+        <h3 className="text-sm font-semibold">Pulihkan master default</h3>
+        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Tambahkan kembali <b>satuan</b> (kg, ikat, peti, tray, butir), <b>barang</b> contoh, <b>kategori kas</b>, dan rekening <b>Kas Tunai</b> bawaan. Yang sudah ada dilewati — aman dijalankan berulang, tidak menghapus apa pun.</p>
+        <ErrorBox error={rs.error} />
+        {restored && (
+          <p className="mt-1 text-sm text-green-700 dark:text-green-400">
+            Ditambahkan: {['units', 'items', 'cash_categories', 'accounts'].map((k) => `${k} ${restored[k] || 0}`).join(', ')}.
+          </p>
+        )}
+        <button type="button" className="btn-ghost mt-2" onClick={restoreDefaults} disabled={rs.busy}>↺ Pulihkan master default</button>
+      </div>
     </div>
   );
 }

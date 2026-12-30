@@ -35,6 +35,15 @@ const DEPS = {
 };
 const ALL_CATS = [...Object.keys(COUNT_SQL), 'nomor'];
 
+// Master "bibit" bawaan (sama seperti seed migrasi 001/002/005) — untuk tombol "pulihkan master default".
+// Dimasukkan ulang dgn INSERT IGNORE (yang sudah ada dilewati). Barang menunjuk satuan LEWAT NAMA (bukan id hardcode),
+// karena setelah wipe id auto-increment bisa berbeda.
+const DEF_UNITS = [['kg', 1], ['ikat', 15], ['peti', null], ['tray', null], ['butir', null]];
+const DEF_ITEMS = [['Telor Curah', 'kg', 10], ['Telor Omega', 'kg', 20], ['Telor Putih', 'kg', 30], ['Tray/Peti', 'tray', 40], ['Telor Retak', 'kg', 50], ['Telor Bocor', 'kg', 60]];
+const DEF_CATS = [['biaya', 'Transport & Ongkir'], ['biaya', 'Gaji & Upah'], ['biaya', 'Sewa'], ['biaya', 'Listrik, Air & Internet'],
+  ['biaya', 'Kemasan & Tray'], ['biaya', 'Biaya Bank'], ['biaya', 'Lain-lain'], ['pemasukan', 'Pendapatan Lain'], ['pemasukan', 'Bunga Bank'],
+  ['modal', 'Setoran Modal'], ['prive', 'Penarikan Pemilik']];
+
 function expand(cats) {
   const set = new Set(cats);
   let changed = true;
@@ -102,6 +111,35 @@ module.exports = function wipeRoutes(pool) {
     // Dicatat SETELAH commit (kalau log ikut dihapus, entri ini jadi satu-satunya).
     await log(pool, req.realUser, 'wipe', 'database', null, { categories: [...w], deleted });
     res.json({ ok: true, wiped: [...w], deleted });
+  });
+
+  // Pulihkan master default: tambahkan kembali satuan, barang, kategori kas, dan rekening Kas Tunai bawaan.
+  // Aditif & idempoten (INSERT IGNORE — yang sudah ada dilewati). SUPERADMIN saja.
+  r.post('/wipe/restore-defaults', superadmin, async (req, res) => {
+    const created = { units: 0, items: 0, cash_categories: 0, accounts: 0 };
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      for (const [name, kg] of DEF_UNITS) { const [x] = await conn.query('INSERT IGNORE INTO units (name, kg_per_unit) VALUES (?, ?)', [name, kg]); created.units += x.affectedRows; }
+      const [urows] = await conn.query('SELECT id, name FROM units');
+      const uid = Object.fromEntries(urows.map((u) => [u.name, u.id]));
+      for (const [name, unitName, sort] of DEF_ITEMS) {
+        if (!uid[unitName]) continue; // satuan tak ada → lewati (seharusnya sudah dibuat di atas)
+        const [x] = await conn.query('INSERT IGNORE INTO items (name, default_unit_id, sort_order) VALUES (?, ?, ?)', [name, uid[unitName], sort]);
+        created.items += x.affectedRows;
+      }
+      for (const [kind, name] of DEF_CATS) { const [x] = await conn.query('INSERT IGNORE INTO cash_categories (kind, name) VALUES (?, ?)', [kind, name]); created.cash_categories += x.affectedRows; }
+      const [companies] = await conn.query('SELECT id FROM companies');
+      for (const c of companies) { const [x] = await conn.query("INSERT IGNORE INTO accounts (company_id, name, type, sort_order) VALUES (?, 'Kas Tunai', 'kas', 0)", [c.id]); created.accounts += x.affectedRows; }
+      await conn.commit();
+    } catch (e) {
+      await conn.rollback();
+      throw e;
+    } finally {
+      conn.release();
+    }
+    await log(pool, req.realUser, 'restore_defaults', 'master', null, created);
+    res.json({ ok: true, created });
   });
 
   return r;
