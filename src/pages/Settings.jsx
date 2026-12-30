@@ -6,14 +6,14 @@ import { waktu } from '../format';
 
 export default function SettingsPage() {
   const { perms } = useAuth();
-  const canSettings = perms.settings; // kelola perusahaan + log
+  const canSettings = perms['pengaturan.view']; // kelola perusahaan + log
   return (
     <div className="space-y-3">
-      <PageTitle>{canSettings || perms.backup ? 'Pengaturan' : 'Akun'}</PageTitle>
+      <PageTitle>{canSettings || perms['backup.view'] ? 'Pengaturan' : 'Akun'}</PageTitle>
       <div className="grid gap-3 md:grid-cols-2">
         <div className="card"><h3 className="mb-2 font-semibold">Ganti PIN saya</h3><ChangePinForm /></div>
         {canSettings && <General />}
-        {perms.backup && <Backup />}
+        {perms['backup.view'] && <Backup />}
       </div>
       {canSettings && <Logs />}
     </div>

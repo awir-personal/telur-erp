@@ -48,7 +48,7 @@ export default function App() {
   const switchActAs = (idStr) => {
     const realId = me?.actingAs ? me.actingAs.by.id : me?.user.id;
     setActAs(!idStr || Number(idStr) === realId ? '' : idStr);
-    window.location.assign('/dashboard'); // muat ulang semua data dari sudut pandang itu
+    window.location.assign('/'); // muat ulang semua data dari sudut pandang itu (ke menu pertama yang tersedia)
   };
   // v4.0 multi-perusahaan: daftar perusahaan + yang sedang aktif (dari server, sesuai header X-Company)
   const [cos, setCos] = useState(null);
@@ -58,7 +58,7 @@ export default function App() {
       if (e.status === 400 && getCompany()) { setCompany(null); window.location.reload(); } // perusahaan tersimpan sudah tidak ada
     });
   }, [me]);
-  const switchCompany = (id) => { setCompany(id); window.location.assign('/dashboard'); }; // muat ulang semua data perusahaan itu
+  const switchCompany = (id) => { setCompany(id); window.location.assign('/'); }; // muat ulang semua data perusahaan itu
 
   if (me === undefined) return <div className="p-6 text-sm text-slate-500">Memuat…</div>;
   if (!me) return <><LoginPage onLogin={loadMe} /><VersionFooter /></>;
@@ -68,24 +68,25 @@ export default function App() {
   const isGta = company.code === 'GTA';
 
   const p = me.perms;
-  // Menu mengikuti izin (bukan peran yang di-hardcode). Penjualan/Pembelian/Laporan tetap tampil (level 'view');
-  // tab/menu keuangan & kas disaring oleh izin masing-masing.
+  const sa = me.user.is_superadmin;
+  // Menu mengikuti izin GRANULAR per-fitur (v5.5.0). Tiap menu tampil bila user punya izin 'view' fitur terkait.
+  // Dashboard & Laporan kini ikut izin (admin tidak punya → tidak melihatnya).
   const links = [
-    ['/dashboard', 'Dashboard'],
-    ['/penjualan', 'Penjualan'],
-    ['/pembelian', 'Pembelian'],
-    (p.cash || p.payment) && ['/kas', 'Kas & Bank'],
-    ['/laporan', 'Laporan'],
-    (p.approve_manager || p.approve_ceo) && ['/persetujuan', 'Persetujuan'],
-    p.master && ['/master', 'Master'],
-    p.import && ['/import', 'Import'],
-    p.users && ['/user', 'User'],
-    p.roles && ['/peran', 'Peran'],
-    ['/pengaturan', (p.settings || p.backup) ? 'Pengaturan' : 'Akun'],
+    p['dashboard.view'] && ['/dashboard', 'Dashboard'],
+    p['penjualan.view'] && ['/penjualan', 'Penjualan'],
+    p['pembelian.view'] && ['/pembelian', 'Pembelian'],
+    (p['uangmasuk.view'] || p['uangkeluar.view'] || p['kas.view'] || p['rekon.view'] || p['rekening.view']) && ['/kas', 'Kas & Bank'],
+    p['laporan.view'] && ['/laporan', 'Laporan'],
+    (p['penjualan.approve'] || p['pembelian.approve'] || p['penjualan.release'] || p['pembelian.release']) && ['/persetujuan', 'Persetujuan'],
+    (p['customer.view'] || p['supplier.view'] || p['barang.view'] || p['satuan.view'] || p['pemetaan.view'] || sa) && ['/master', 'Master'],
+    p['import.view'] && ['/import', 'Import'],
+    p['user.view'] && ['/user', 'User'],
+    p['peran.view'] && ['/peran', 'Peran'],
+    ['/pengaturan', (p['pengaturan.view'] || p['backup.view']) ? 'Pengaturan' : 'Akun'],
   ].filter(Boolean);
 
   return (
-    <AuthCtx.Provider value={{ ...me, logout, company }}>
+    <AuthCtx.Provider value={{ ...me, logout, company, can: (perm) => !!me.perms[perm] }}>
       <div className="flex min-h-screen flex-col">
         {/* warna header berbeda per perusahaan supaya tidak salah input ke APG / GTA */}
         <header className={`no-print flex items-center justify-between gap-2 px-4 py-3 text-white sm:px-6 ${isGta ? 'bg-teal-800' : 'bg-brand-700'}`}>
@@ -130,7 +131,7 @@ export default function App() {
         </nav>
         <main className="mx-auto w-full max-w-[1600px] flex-1 p-3 pb-10 sm:px-6">
           <Routes>
-            <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            <Route path="/" element={<Navigate to={links[0]?.[0] || '/pengaturan'} replace />} />
             <Route path="/penjualan" element={<InvoicesPage kind="sale" />} />
             <Route path="/pembelian" element={<InvoicesPage kind="purchase" />} />
             <Route path="/penjualan/baru" element={<InvoiceForm kind="sale" />} />
@@ -152,7 +153,7 @@ export default function App() {
             <Route path="/peran" element={<RolesPage />} />
             <Route path="/persetujuan" element={<ApprovalsPage />} />
             <Route path="/pengaturan" element={<SettingsPage />} />
-            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+            <Route path="*" element={<Navigate to={links[0]?.[0] || '/pengaturan'} replace />} />
           </Routes>
         </main>
         <VersionFooter />

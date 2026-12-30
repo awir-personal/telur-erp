@@ -3,7 +3,7 @@
 // yang baru ditarik, yang berubah di APG DILAPORKAN (bisa diterapkan), yang hilang dari APG dilaporkan - tidak ada
 // yang berubah / terhapus diam-diam. Pembayaran GTA ke APG dicatat sendiri di Uang Keluar (tidak disalin).
 const express = require('express');
-const { requirePerm } = require('../auth');
+const { requirePerm, can } = require('../auth');
 const { addDays, round2 } = require('../calc');
 const { bad, log, skey, tx, loadInvoices } = require('../lib');
 const { nextNumber } = require('./invoices');
@@ -96,8 +96,12 @@ module.exports = function gtaRoutes(pool) {
     });
   });
 
+  // "Tarik dari APG" membuat nota PEMBELIAN GTA + draft PENJUALAN GTA → butuh izin buat keduanya (setara 'invoice' lama).
+  const canPull = (req, res, next) => (can(req.user, 'pembelian.insert') && can(req.user, 'penjualan.insert'))
+    ? next() : res.status(403).json({ error: 'Butuh izin membuat Penjualan & Pembelian untuk Tarik dari APG' });
+
   // body: { createNew: true, apply: [copyId, ...] } - tarik yang baru dan/atau terapkan perubahan yang dipilih
-  r.post('/gta/apg-pull', requirePerm('invoice'), async (req, res) => {
+  r.post('/gta/apg-pull', canPull, async (req, res) => {
     const apply = new Set((Array.isArray(req.body.apply) ? req.body.apply : []).map(Number));
     const createNew = req.body.createNew !== false;
     const result = await tx(pool, async (c) => {
@@ -147,7 +151,7 @@ module.exports = function gtaRoutes(pool) {
   });
 
   // ===== Fase C: Master Pemetaan APG → customer penjualan GTA =====
-  r.get('/gta/sale-mapping', async (req, res) => {
+  r.get('/gta/sale-mapping', requirePerm('pemetaan.view'), async (req, res) => {
     if (req.cid === SOURCE) return res.json({ inApg: true, mappings: [], apgCustomers: [], gtaCustomers: [] });
     const [mappings] = await pool.query(
       `SELECT m.id, m.apg_party_id, a.name apg_name, m.gta_party_id, g.name gta_name
@@ -163,7 +167,7 @@ module.exports = function gtaRoutes(pool) {
   });
 
   // body: { apg_party_id, gta_party_id? , gta_party_name? } — pilih customer GTA yang ada, atau buat baru dari nama.
-  r.post('/gta/sale-mapping', requirePerm('master'), async (req, res) => {
+  r.post('/gta/sale-mapping', requirePerm('pemetaan.insert'), async (req, res) => {
     if (req.cid === SOURCE) throw bad('Pemetaan hanya diatur dari perusahaan GTA (pilih GTA di header)');
     const apgId = Number(req.body.apg_party_id);
     const [[apg]] = await pool.query("SELECT id FROM parties WHERE id = ? AND company_id = ? AND kind = 'customer'", [apgId, SOURCE]);
@@ -187,7 +191,7 @@ module.exports = function gtaRoutes(pool) {
     res.json({ ok: true });
   });
 
-  r.delete('/gta/sale-mapping/:id', requirePerm('master'), async (req, res) => {
+  r.delete('/gta/sale-mapping/:id', requirePerm('pemetaan.delete'), async (req, res) => {
     await pool.query('DELETE FROM gta_sale_mapping WHERE id = ? AND company_id = ?', [Number(req.params.id), req.cid]);
     res.json({ ok: true });
   });

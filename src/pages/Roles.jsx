@@ -1,102 +1,66 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { get, post, put, del } from '../api';
 import { useConfirm } from '../lib/confirm';
 import { ErrorBox, Field, Modal, PageTitle, useAction, useAuth, useLoad } from '../components/ui';
 
-// Keterangan tiap izin (manusiawi). Kunci = nama izin di DB.
-const PERM_LABEL = {
-  view: 'Lihat data dasar (invoice, pembayaran, dsb.)',
-  invoice: 'Input invoice penjualan & pembelian',
-  master: 'Kelola master data (customer, supplier, barang, harga)',
-  import: 'Import data dari sheet',
-  note: 'Beri catatan No Inv dobel / justifikasi selisih',
-  payment: 'Catat pembayaran & alokasi ke invoice',
-  adjust: 'Penyesuaian invoice (retur, diskon) & pembulatan',
-  cash: 'Kas & Bank + semua laporan keuangan',
-  users: 'Kelola user (tambah, edit, reset PIN)',
-  roles: 'Kelola peran & izinnya (halaman ini)',
-  settings: 'Pengaturan perusahaan & lihat log aktivitas',
-  backup: 'Backup seluruh database',
-  approve_manager: 'Setujui dokumen sebagai Manager (langkah 1 workflow)',
-  approve_ceo: 'Validasi & kunci dokumen sebagai CEO (langkah 2); boleh ubah dokumen terkunci & write-off besar',
-};
+// v5.5.0 — matriks izin GRANULAR. Kolom = aksi; baris = fitur, dikelompokkan per modul.
+// Katalog (modul→fitur→aksi yang berlaku) datang dari server (GET /roles .catalog) agar selalu sinkron backend.
+const ACTIONS = [['view', 'View'], ['insert', 'Insert'], ['update', 'Update'], ['delete', 'Delete'], ['approve', 'Approve'], ['release', 'Release']];
 
-// Tampilan matriks editor peran (keputusan user 2026-12-30): baris = area, kolom = Buat/Ubah/Hapus/Authorize + Keterangan.
-// CATATAN: izin di backend masih DATAR — satu izin (mis. 'invoice') mencakup buat+ubah+hapus sekaligus, jadi ketiga kolom
-// itu digabung jadi satu checkbox. Kolom Authorize = izin menyetujui di alur persetujuan (approve_manager/approve_ceo).
-// [key = nama izin, label, kind: 'cud' (buat·ubah·hapus) | 'single' (akses), authorize: daftar izin kolom Authorize]
-const AREAS = [
-  ['invoice', 'Penjualan & Pembelian (invoice/nota)', 'cud', ['approve_manager', 'approve_ceo']],
-  ['payment', 'Pembayaran (uang masuk & keluar)', 'cud', []],
-  ['adjust', 'Penyesuaian, retur & pembulatan', 'cud', []],
-  ['master', 'Master data (customer, supplier, barang, satuan)', 'cud', []],
-  ['users', 'Kelola user', 'cud', []],
-  ['roles', 'Kelola peran (halaman ini)', 'single', []],
-  ['note', 'Catatan No Inv dobel / justifikasi selisih', 'single', []],
-  ['import', 'Import data dari sheet', 'single', []],
-  ['cash', 'Kas & Bank + laporan keuangan', 'single', []],
-  ['view', 'Lihat data dasar', 'single', []],
-  ['settings', 'Pengaturan & log aktivitas', 'single', []],
-  ['backup', 'Backup database', 'single', []],
-];
-const AUTH_LABEL = { approve_manager: 'Manager', approve_ceo: 'CEO' };
-// Keterangan dinamis per baris, mengikuti apa yang dicentang.
-const AREA_DESC = {
-  invoice: (h) => (h('invoice') ? 'Bisa buat, ubah & hapus invoice penjualan/pembelian (selama belum dikunci CEO).' : 'Tidak bisa membuat/mengubah invoice.')
-    + (h('approve_manager') && h('approve_ceo') ? ' Bisa menyetujui (Manager) lalu memvalidasi & mengunci (CEO).'
-      : h('approve_ceo') ? ' Bisa memvalidasi & mengunci dokumen sebagai CEO.'
-        : h('approve_manager') ? ' Bisa menyetujui tahap Manager.'
-          : ' Tanpa Authorize: dokumen yang dibuat harus disetujui Manager lalu CEO — tidak bisa divalidasi sendiri.'),
-  payment: (h) => (h('payment') ? 'Bisa catat, ubah & hapus pembayaran beserta alokasinya ke invoice.' : 'Tidak bisa mencatat pembayaran.'),
-  adjust: (h) => (h('adjust') ? 'Bisa buat/ubah/hapus retur, diskon & pembulatan. Write-off di atas Rp 100.000 tetap butuh Authorize CEO.' : 'Tidak bisa membuat penyesuaian/pembulatan.'),
-  master: (h) => (h('master') ? 'Bisa tambah, ubah & nonaktifkan customer/supplier/barang/satuan.' : 'Tidak bisa mengubah master data.'),
-  users: (h) => (h('users') ? 'Bisa tambah, ubah & reset PIN user.' : 'Tidak bisa kelola user.'),
-  roles: (h) => (h('roles') ? 'Bisa buat/ubah/hapus peran (halaman ini).' : 'Tidak bisa kelola peran.'),
-  note: (h) => (h('note') ? 'Bisa memberi catatan No Inv dobel & justifikasi selisih.' : '—'),
-  import: (h) => (h('import') ? 'Bisa import data dari sheet.' : '—'),
-  cash: (h) => (h('cash') ? 'Bisa buka Kas & Bank + semua laporan keuangan.' : 'Tidak melihat Kas & Bank / laporan keuangan.'),
-  view: (h) => (h('view') ? 'Bisa melihat data dasar (invoice, pembayaran, dsb.).' : 'Tanpa ini praktis tak bisa membuka data apa pun.'),
-  settings: (h) => (h('settings') ? 'Bisa ubah pengaturan perusahaan & lihat log aktivitas.' : '—'),
-  backup: (h) => (h('backup') ? 'Bisa backup seluruh database.' : '—'),
-};
-
-// Matriks izin: memetakan izin datar yang ada ke kolom Buat/Ubah/Hapus/Authorize (tanpa mengubah model backend).
-function PermMatrix({ allPerms, selected, mine, toggle }) {
-  const has = (p) => selected.has(p);
-  const covered = new Set([...AREAS.map((a) => a[0]), 'approve_manager', 'approve_ceo']);
-  const extra = allPerms.filter((p) => !covered.has(p)); // izin baru yang belum dipetakan — tetap tampil sebagai toggle
-  const Toggle = ({ perm, text }) => {
-    const can = mine[perm];
+// Matriks izin: baris fitur × kolom aksi. Hanya aksi yang berlaku untuk fitur yang bisa dicentang.
+function PermMatrix({ catalog, selected, mine, toggle }) {
+  const Cell = ({ perm }) => {
+    const canGive = mine[perm];
+    const on = selected.has(perm);
     return (
-      <label className={`inline-flex items-center gap-1 ${can ? '' : 'text-slate-300'}`} title={can ? '' : 'Anda sendiri tidak punya izin ini'}>
-        <input type="checkbox" checked={has(perm)} disabled={!can} onChange={() => toggle(perm)} /><span className="text-xs">{text}</span>
-      </label>
+      <input type="checkbox" checked={on} disabled={!canGive}
+        title={canGive ? '' : 'Anda sendiri tidak punya izin ini, jadi tidak bisa memberikannya'}
+        className={canGive ? 'h-4 w-4 cursor-pointer accent-brand-600' : 'h-4 w-4 cursor-not-allowed opacity-30'}
+        onChange={() => toggle(perm)} />
     );
   };
+  // Centang/hapus seluruh baris sekaligus (hanya aksi yang berlaku & yang boleh diberi).
+  const rowAll = (key, acts) => acts.map((a) => `${key}.${a}`).filter((p) => mine[p]);
+  const rowOn = (ps) => ps.length > 0 && ps.every((p) => selected.has(p));
   return (
     <div className="overflow-x-auto rounded border border-slate-300">
       <table className="w-full border-collapse text-sm">
         <thead className="bg-slate-50 text-xs text-slate-600">
-          <tr><th className="p-2 text-left">Izin / Area</th><th className="p-2">Buat</th><th className="p-2">Ubah</th><th className="p-2">Hapus</th><th className="p-2">Authorize</th><th className="p-2 text-left">Keterangan</th></tr>
+          <tr>
+            <th className="p-2 text-left">Fitur</th>
+            {ACTIONS.map(([a, lbl]) => <th key={a} className="p-2 text-center">{lbl}</th>)}
+            <th className="p-2 text-center">Semua</th>
+          </tr>
         </thead>
         <tbody>
-          {AREAS.filter((a) => allPerms.includes(a[0])).map(([key, label, kind, auth]) => (
-            <tr key={key} className="border-t border-slate-200 align-top">
-              <td className="p-2 font-medium">{label}</td>
-              <td colSpan={3} className="p-2 text-center"><Toggle perm={key} text={kind === 'cud' ? 'buat · ubah · hapus' : 'akses'} /></td>
-              <td className="p-2 text-center">
-                {auth.length ? <div className="flex flex-col items-start gap-0.5">{auth.map((ap) => <Toggle key={ap} perm={ap} text={AUTH_LABEL[ap] || ap} />)}</div> : <span className="text-slate-300">—</span>}
-              </td>
-              <td className="p-2 text-xs text-slate-600">{(AREA_DESC[key] || ((h) => (h(key) ? PERM_LABEL[key] || key : '—')))(has)}</td>
-            </tr>
-          ))}
-          {extra.map((p) => (
-            <tr key={p} className="border-t border-slate-200 align-top">
-              <td className="p-2 font-medium">{p}</td>
-              <td colSpan={3} className="p-2 text-center"><Toggle perm={p} text="akses" /></td>
-              <td className="p-2 text-center text-slate-300">—</td>
-              <td className="p-2 text-xs text-slate-600">{has(p) ? PERM_LABEL[p] || p : '—'}</td>
-            </tr>
+          {catalog.map(([mod, feats]) => (
+            <React.Fragment key={mod}>
+              <tr className="border-t border-slate-200 bg-slate-100/70">
+                <td colSpan={ACTIONS.length + 2} className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{mod}</td>
+              </tr>
+              {feats.map(([key, label, acts, detail]) => {
+                const all = rowAll(key, acts);
+                return (
+                  <tr key={key} className="border-t border-slate-100 align-top">
+                    <td className="p-2">
+                      <div className="font-medium">{label}</div>
+                      {detail && <div className="text-[11px] text-slate-500">{detail}</div>}
+                    </td>
+                    {ACTIONS.map(([a]) => (
+                      <td key={a} className="p-2 text-center">
+                        {acts.includes(a) ? <Cell perm={`${key}.${a}`} /> : <span className="text-slate-200">·</span>}
+                      </td>
+                    ))}
+                    <td className="p-2 text-center">
+                      <input type="checkbox" className="h-4 w-4 cursor-pointer accent-brand-600 disabled:cursor-not-allowed disabled:opacity-30"
+                        checked={rowOn(all)} disabled={!all.length}
+                        title={all.length ? 'Centang/hapus semua aksi di baris ini' : 'Tidak ada aksi yang bisa Anda beri'}
+                        onChange={() => { const on = rowOn(all); all.forEach((p) => toggle(p, !on)); }} />
+                    </td>
+                  </tr>
+                );
+              })}
+            </React.Fragment>
           ))}
         </tbody>
       </table>
@@ -107,16 +71,31 @@ function PermMatrix({ allPerms, selected, mine, toggle }) {
 export default function RolesPage() {
   const { user, perms } = useAuth();
   const q = useLoad(() => get('/roles'), []);
-  const allPerms = q.data?.allPerms || [];
+  const catalog = q.data?.catalog || [];
   const roles = q.data?.roles || [];
-  const [edit, setEdit] = useState(null); // { id?, name, perms:Set }
+  const [edit, setEdit] = React.useState(null); // { id?, name, perms:Set }
   const a = useAction();
   const confirm = useConfirm();
 
-  if (!perms.roles) return <ErrorBox error={{ message: 'Anda tidak punya akses ke kelola peran' }} />;
+  if (!perms['peran.view']) return <ErrorBox error={{ message: 'Anda tidak punya akses ke kelola peran' }} />;
 
-  const open = (r) => setEdit(r ? { id: r.id, name: r.name, perms: new Set(r.perms) } : { name: '', perms: new Set(['view']) });
-  const toggle = (p) => setEdit((e) => { const s = new Set(e.perms); s.has(p) ? s.delete(p) : s.add(p); return { ...e, perms: s }; });
+  // Label fitur (dari katalog) untuk ringkasan daftar peran.
+  const featLabel = {};
+  for (const [, feats] of catalog) for (const [key, label] of feats) featLabel[key] = label;
+  const summarize = (ps) => {
+    if (!ps.length) return '—';
+    const seen = [];
+    for (const p of ps) { const [k] = p.split('.'); if (!seen.includes(k)) seen.push(k); }
+    return seen.map((k) => featLabel[k] || k).join(', ');
+  };
+
+  const open = (r) => setEdit(r ? { id: r.id, name: r.name, perms: new Set(r.perms) } : { name: '', perms: new Set() });
+  const toggle = (p, force) => setEdit((e) => {
+    const s = new Set(e.perms);
+    const want = force === undefined ? !s.has(p) : force;
+    want ? s.add(p) : s.delete(p);
+    return { ...e, perms: s };
+  });
   const save = (e) => {
     e.preventDefault();
     a.run(async () => {
@@ -133,8 +112,8 @@ export default function RolesPage() {
 
   return (
     <div>
-      <PageTitle right={<button className="btn-primary" onClick={() => open(null)}>+ Peran</button>}>Master Peran (Role)</PageTitle>
-      <p className="mb-3 rounded bg-sky-50 p-2 text-xs text-sky-800">Peran menentukan apa yang boleh dilakukan tiap user. Tidak ada peran yang dikunci di kode — semua diatur di sini. Selalu ada 1 user <b>⭐ SUPERADMIN</b> yang tak bisa dihapus/dinonaktifkan. Anda hanya bisa memberikan izin yang Anda sendiri punya, dan tidak bisa mengubah izin peran Anda sendiri.</p>
+      <PageTitle right={perms['peran.insert'] && <button className="btn-primary" onClick={() => open(null)}>+ Peran</button>}>Master Peran (Role)</PageTitle>
+      <p className="mb-3 rounded bg-sky-50 p-2 text-xs text-sky-800">Peran menentukan apa yang boleh dilakukan tiap user, per fitur dan per aksi (<b>View·Insert·Update·Delete·Approve·Release</b>). Tidak ada peran yang dikunci di kode. Selalu ada 1 user <b>⭐ SUPERADMIN</b> yang tak bisa dihapus/dinonaktifkan. Anda hanya bisa memberikan izin yang Anda sendiri punya, dan tidak bisa mengubah izin peran Anda sendiri.</p>
       <ErrorBox error={a.error || q.error} />
       <div className="overflow-x-auto rounded border border-slate-300 bg-white">
         <table className="sheet w-full border-collapse">
@@ -143,11 +122,11 @@ export default function RolesPage() {
             {roles.map((r) => (
               <tr key={r.id}>
                 <td className="font-medium">{r.name}{r.id === user.role_id && <span className="ml-1 text-[11px] text-slate-500">(peran Anda)</span>}</td>
-                <td className="text-xs text-slate-600">{r.perms.length ? r.perms.map((p) => PERM_LABEL[p]?.split(' (')[0] || p).join(', ') : <span className="text-slate-400">—</span>}</td>
+                <td className="max-w-[520px] text-xs text-slate-600" title={r.perms.join(', ')}>{r.perms.length ? <>{summarize(r.perms)} <span className="text-slate-400">({r.perms.length} izin)</span></> : <span className="text-slate-400">—</span>}</td>
                 <td className="text-center">{r.users}</td>
                 <td className="space-x-2">
-                  <button className="text-sky-700 underline disabled:text-slate-300 disabled:no-underline" onClick={() => open(r)} disabled={r.id === user.role_id} title={r.id === user.role_id ? 'Tidak bisa mengubah peran sendiri' : ''}>edit</button>
-                  <button className="text-red-600 underline disabled:text-slate-300 disabled:no-underline" onClick={() => remove(r)} disabled={r.users > 0 || r.id === user.role_id} title={r.users > 0 ? 'Masih dipakai user' : ''}>hapus</button>
+                  <button className="text-sky-700 underline disabled:text-slate-300 disabled:no-underline" onClick={() => open(r)} disabled={!perms['peran.update'] || r.id === user.role_id} title={r.id === user.role_id ? 'Tidak bisa mengubah peran sendiri' : ''}>edit</button>
+                  <button className="text-red-600 underline disabled:text-slate-300 disabled:no-underline" onClick={() => remove(r)} disabled={!perms['peran.delete'] || r.users > 0 || r.id === user.role_id} title={r.users > 0 ? 'Masih dipakai user' : ''}>hapus</button>
                 </td>
               </tr>
             ))}
@@ -159,9 +138,9 @@ export default function RolesPage() {
           <form onSubmit={save} className="space-y-3">
             <Field label="Nama peran"><input className="inp" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} required maxLength={40} /></Field>
             <div>
-              <div className="mb-1 text-sm font-medium">Izin</div>
-              <p className="mb-2 text-xs text-slate-500">Centang akses per area. Izin invoice/pembayaran/penyesuaian/master mencakup <b>buat · ubah · hapus sekaligus</b> (satu paket — belum bisa dipisah). Kolom <b>Authorize</b> = hak menyetujui di alur persetujuan; tanpa itu, dokumen yang dibuat harus di‑ACC atasan. Anda hanya bisa memberi izin yang Anda sendiri punya.</p>
-              <PermMatrix allPerms={allPerms} selected={edit.perms} mine={perms} toggle={toggle} />
+              <div className="mb-1 text-sm font-medium">Izin per fitur</div>
+              <p className="mb-2 text-xs text-slate-500">Centang aksi yang boleh. <b>Approve</b> = persetujuan Manager, <b>Release</b> = validasi & kunci CEO (hanya berlaku di Penjualan, Pembelian, dan Release Penyesuaian untuk write-off besar). Titik (·) berarti aksi itu tidak berlaku untuk fitur tersebut. Kotak yang redup = izin yang Anda sendiri tidak punya, jadi tak bisa diberikan.</p>
+              <PermMatrix catalog={catalog} selected={edit.perms} mine={perms} toggle={toggle} />
             </div>
             <ErrorBox error={a.error} />
             <button className="btn-primary" disabled={a.busy}>Simpan</button>

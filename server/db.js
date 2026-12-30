@@ -1,6 +1,7 @@
 // Koneksi MySQL + migrasi otomatis saat server start.
 // Lokal: DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME. Railway: MYSQL_URL.
 const mysql = require('mysql2/promise');
+const { newPermsForRole } = require('./perms');
 
 const POOL_OPTS = { dateStrings: true, decimalNumbers: true, supportBigNumbers: true, timezone: 'Z', charset: 'utf8mb4' };
 
@@ -414,6 +415,24 @@ const MIGRATIONS = [
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       UNIQUE KEY uq_gta_map (company_id, apg_party_id)
     )`,
+  ]],
+  // v5.5.0 — RBAC GRANULAR: izin lama yang "digabung" (invoice, master, cash, …) diturunkan jadi izin
+  // per-fitur-per-aksi (penjualan.insert, barang.delete, …) di perms.js. ADITIF & idempoten: izin granular
+  // DITAMBAHKAN berdasarkan izin lama tiap peran, jadi akses tiap peran TETAP SAMA setelah deploy —
+  // KECUALI peran 'admin' tidak mendapat dashboard.view & laporan.view (permintaan user). Izin lama dibiarkan
+  // (diabaikan kode baru; hilang sendiri saat peran diedit lewat editor baru). Aman di-rollback ke v5.4.x.
+  ['013_granular_rbac', [
+    async (conn) => {
+      const [roles] = await conn.query('SELECT id, name FROM roles');
+      const [perms] = await conn.query('SELECT role_id, perm FROM role_permissions');
+      const oldByRole = new Map();
+      for (const p of perms) { if (!oldByRole.has(p.role_id)) oldByRole.set(p.role_id, new Set()); oldByRole.get(p.role_id).add(p.perm); }
+      for (const role of roles) {
+        const want = newPermsForRole(oldByRole.get(role.id) || new Set(), role.name);
+        if (!want.size) continue;
+        await conn.query('INSERT IGNORE INTO role_permissions (role_id, perm) VALUES ?', [[...want].map((p) => [role.id, p])]);
+      }
+    },
   ]],
 ];
 

@@ -8,11 +8,12 @@ import { METHOD, firstOfMonth, rp, tgl, today } from '../format';
 export default function PaymentsPage({ kind, embedded }) {
   const { perms } = useAuth();
   const isSale = kind === 'sale';
+  const PAY = isSale ? 'uangmasuk' : 'uangkeluar'; // izin granular v5.5.0
   const [f, setF] = useState({ from: firstOfMonth(), to: today(), unallocated: '' });
   const [modal, setModal] = useState(null);
   const list = useLoad(() => get('/payments' + qs({ kind, ...f })), [kind, f.from, f.to, f.unallocated]);
   const rows = list.data || [];
-  const addBtn = perms.payment && <button className="btn-primary" onClick={() => setModal({})}>+ {isSale ? 'Catat uang masuk' : 'Catat uang keluar'}</button>;
+  const addBtn = perms[`${PAY}.insert`] && <button className="btn-primary" onClick={() => setModal({})}>+ {isSale ? 'Catat uang masuk' : 'Catat uang keluar'}</button>;
 
   return (
     <div>
@@ -38,7 +39,7 @@ export default function PaymentsPage({ kind, embedded }) {
           <tbody>
             {!rows.length && <tr><td colSpan={10} className="p-3 text-center text-slate-500">{list.loading ? 'Memuat…' : 'Tidak ada data'}</td></tr>}
             {rows.map((p) => (
-              <tr key={p.id} className={`hover:bg-sky-50 ${perms.payment ? 'cursor-pointer' : ''}`} onClick={() => perms.payment && setModal({ paymentId: p.id, partyId: p.party_id })}>
+              <tr key={p.id} className={`hover:bg-sky-50 ${perms[`${PAY}.update`] ? 'cursor-pointer' : ''}`} onClick={() => perms[`${PAY}.update`] && setModal({ paymentId: p.id, partyId: p.party_id })}>
                 <td>{tgl(p.date)}</td><td>{p.party_name}</td><td>{METHOD[p.method]}</td><td>{p.account_name || <span className="text-slate-400">—</span>}</td><td>{p.reference}</td>
                 <td className="text-right font-semibold">{rp(p.amount)}</td><td className="text-right">{rp(p.allocated)}</td>
                 <td className={`text-right ${p.unallocated ? 'bg-amber-100 font-semibold text-amber-800' : ''}`}>{p.unallocated ? rp(p.unallocated) : ''}</td>

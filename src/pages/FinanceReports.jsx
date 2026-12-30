@@ -141,7 +141,7 @@ export function Journal() {
         <label><span className="lbl">Dari</span><input type="date" className="inp" value={v.from} onChange={(e) => set({ ...v, from: e.target.value })} /></label>
         <label><span className="lbl">Sampai</span><input type="date" className="inp" value={v.to} onChange={(e) => set({ ...v, to: e.target.value })} /></label>
         <button className="btn-ghost" onClick={exportX} disabled={!r.data}>⬇ Excel</button>
-        {perms.cash && <button className="btn-primary" onClick={() => setShowForm(true)}>+ Jurnal memorial</button>}
+        {perms['kas.insert'] && <button className="btn-primary" onClick={() => setShowForm(true)}>+ Jurnal memorial</button>}
       </div>
       <p className="mb-2 text-xs text-slate-500">Jurnal dibuat otomatis dari invoice, pembayaran, penyesuaian, dan kas. Jurnal memorial dipakai untuk hal lain (penyusutan, koreksi).</p>
       <ErrorBox error={r.error || a.error} />
@@ -155,7 +155,7 @@ export function Journal() {
                 <tr key={`${i}-${j}`} className={j === 0 ? 'border-t-2 border-slate-300' : ''}>
                   <td>{j === 0 ? tgl(e.date) : ''}</td>
                   <td>{j === 0 ? (e.src === 'invoice' ? <Link className="text-sky-700 underline" to={`/invoice/${e.ref}`}>{SRC[e.src]}</Link> : SRC[e.src]) : ''}</td>
-                  <td className="max-w-[360px] truncate">{j === 0 ? <>{e.memo}{e.src === 'manual' && perms.cash && <button className="ml-2 text-red-600 underline" onClick={() => remove(e)}>hapus</button>}</> : ''}</td>
+                  <td className="max-w-[360px] truncate">{j === 0 ? <>{e.memo}{e.src === 'manual' && perms['kas.delete'] && <button className="ml-2 text-red-600 underline" onClick={() => remove(e)}>hapus</button>}</> : ''}</td>
                   <td className={l.credit ? 'pl-6' : ''}>{l.name}</td>
                   <td className="text-right">{l.debit ? rp(l.debit) : ''}</td><td className="text-right">{l.credit ? rp(l.credit) : ''}</td>
                 </tr>

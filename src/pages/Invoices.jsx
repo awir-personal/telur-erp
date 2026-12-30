@@ -97,9 +97,9 @@ export default function InvoicesPage({ kind }) {
     <div>
       <PageTitle right={<>
         <button className="btn-ghost" onClick={exportExcel} disabled={!rows.length}>⬇ Excel</button>
-        {!isSale && company?.id !== 1 && perms.invoice && <button className="btn-ghost" onClick={() => setPullOpen(true)} title="Salin penjualan APG ke customer bertanda Pembelian GTA menjadi nota pembelian dari APG / Farm">⇩ Tarik dari APG</button>}
+        {!isSale && company?.id !== 1 && perms['pembelian.insert'] && perms['penjualan.insert'] && <button className="btn-ghost" onClick={() => setPullOpen(true)} title="Salin penjualan APG ke customer bertanda Pembelian GTA menjadi nota pembelian dari APG / Farm">⇩ Tarik dari APG</button>}
         {(!isSale || (company && company.id !== 1)) && <button className="btn-ghost" onClick={exportEsb} disabled={!rows.length} title={isSale ? 'Invoice penjualan sesuai filter -> file import ESB Simple Sales' : 'Nota pembelian sesuai filter -> file import ESB Simple Purchase'}>⬇ Export ESB</button>}
-        {perms.invoice && <Link className="btn-primary" to={isSale ? '/penjualan/baru' : '/pembelian/baru'}>+ {isSale ? 'Invoice Penjualan' : 'Nota Pembelian'}</Link>}
+        {perms[isSale ? 'penjualan.insert' : 'pembelian.insert'] && <Link className="btn-primary" to={isSale ? '/penjualan/baru' : '/pembelian/baru'}>+ {isSale ? 'Invoice Penjualan' : 'Nota Pembelian'}</Link>}
       </>}>
         {isSale ? 'Penjualan' : 'Pembelian'}
       </PageTitle>

@@ -827,3 +827,37 @@ test('wipe: pulihkan master default — SUPERADMIN, aditif & idempoten', async (
   assert.ok(u.n >= 5, 'satuan default tetap ada');
   assert.equal(bad.n, 0, 'tidak ada barang dengan satuan menggantung');
 });
+
+test('v5.5.0 RBAC granular: admin tanpa Dashboard/Laporan, peran view-only tak bisa insert, katalog dikirim', async () => {
+  // GET /roles mengirim katalog + izin granular per peran.
+  const rr = await ok(call('GET', '/roles', null, S.master));
+  assert.ok(Array.isArray(rr.catalog) && rr.catalog.length, 'katalog izin dikirim ke UI');
+  const admin = rr.roles.find((r) => r.name === 'admin');
+  const finance = rr.roles.find((r) => r.name === 'finance');
+  // Permintaan user: admin TIDAK boleh Dashboard & Laporan.
+  assert.ok(!admin.perms.includes('dashboard.view'), 'admin tidak punya dashboard.view');
+  assert.ok(!admin.perms.includes('laporan.view'), 'admin tidak punya laporan.view');
+  assert.ok(admin.perms.includes('penjualan.insert'), 'admin tetap bisa input penjualan');
+  // finance (dari izin lama cash) tetap dapat laporan + kas, tapi tidak boleh input penjualan.
+  assert.ok(finance.perms.includes('laporan.view') && finance.perms.includes('kas.view'));
+  assert.ok(!finance.perms.includes('penjualan.insert'), 'finance tidak boleh buat penjualan');
+
+  // admin di endpoint: Dashboard & Laporan ditolak, tapi buat penjualan boleh (dibuktikan di tes lain).
+  assert.equal((await call('GET', '/dashboard', null, S.admin)).status, 403, 'admin tak bisa buka dashboard');
+  assert.equal((await call('GET', '/reports/aging?kind=sale', null, S.admin)).status, 403, 'admin tak bisa buka laporan');
+
+  // Peran baru view-only penjualan: lihat boleh, insert ditolak, pembelian tak terlihat.
+  const role = await ok(call('POST', '/roles', { name: 'Lihat Jual', perms: ['penjualan.view'] }, S.master));
+  const u = await ok(call('POST', '/users', { name: 'ViewerJual', role_id: role.id }, S.master));
+  const lv = await ok(call('POST', '/auth/login', { name: 'ViewerJual', pin: u.tempPin }));
+  await ok(call('POST', '/auth/change-pin', { oldPin: u.tempPin, newPin: '515253' }, lv.token));
+  const tok = lv.token;
+  assert.equal((await call('GET', '/invoices?kind=sale', null, tok)).status, 200, 'boleh lihat penjualan');
+  assert.equal((await call('GET', '/invoices?kind=purchase', null, tok)).status, 403, 'tak punya pembelian.view');
+  assert.equal((await call('POST', '/invoices', { kind: 'sale', date: '2099-02-01', party_id: S.cust, lines: [{ item_id: S.curah, unit_id: S.kg, qty: 1, price: 1 }] }, tok)).status, 403, 'view-only tak bisa buat');
+  assert.equal((await call('GET', '/dashboard', null, tok)).status, 403);
+
+  // Integritas (a): aktor hanya bisa memberi izin yang ia punya — viewer tak bisa buat peran berisi izin lain.
+  // (viewer tak punya izin peran.insert sama sekali → 403 lebih dulu)
+  assert.equal((await call('POST', '/roles', { name: 'X', perms: ['penjualan.insert'] }, tok)).status, 403);
+});

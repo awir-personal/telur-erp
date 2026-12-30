@@ -27,9 +27,12 @@ export default function InvoiceDetail() {
   const note = diffNote ?? d.diff_note ?? '';
   const dNote = dupNote ?? d.dup_note ?? '';
   const saveDupNote = () => a.run(async () => { await put(`/invoices/${id}/dup-note`, { dup_note: dNote }); setDupNote(null); reload(); });
-  // Hak sesuai status workflow: dokumen terkunci (divalidasi CEO) hanya bisa diubah pemegang approve_ceo.
-  const canEditHead = d.wf_locked ? perms.approve_ceo : perms.invoice;
-  const canAdjust = perms.adjust && (!d.wf_locked || perms.approve_ceo);
+  // Izin granular per-jenis (v5.5.0): penjualan.* / pembelian.* ; uang masuk/keluar untuk pembayaran.
+  const F = isSale ? 'penjualan' : 'pembelian';
+  const PAY = isSale ? 'uangmasuk' : 'uangkeluar';
+  // Hak sesuai status workflow: dokumen terkunci (divalidasi CEO) hanya bisa diubah pemegang <jenis>.release.
+  const canEditHead = d.wf_locked ? perms[`${F}.release`] : perms[`${F}.update`];
+  const canAdjust = perms['penyesuaian.insert'] && (!d.wf_locked || perms[`${F}.release`]);
   const wfAct = (url, q) => a.run(async () => { if (q && !await confirm(q)) return; await post(`/invoices/${id}/${url}`, {}); reload(); });
 
   const roundIt = () => a.run(async () => {
@@ -60,7 +63,7 @@ export default function InvoiceDetail() {
   return (
     <div className="space-y-3">
       <PageTitle right={<>
-        {perms.payment && d.outstanding > 0 && <button className="btn-primary" onClick={() => setPayModal({})}>+ Catat {isSale ? 'uang masuk' : 'uang keluar'}</button>}
+        {perms[`${PAY}.insert`] && d.outstanding > 0 && <button className="btn-primary" onClick={() => setPayModal({})}>+ Catat {isSale ? 'uang masuk' : 'uang keluar'}</button>}
         <Link className="btn-ghost" to={`/invoice/${id}/cetak`}>🖨 Cetak / PDF</Link>
         {canEditHead && <Link className="btn-ghost" to={`/invoice/${id}/edit`}>Edit</Link>}
         {canEditHead && d.paid === 0 && <button className="btn-ghost text-red-600" onClick={removeInvoice}>Hapus</button>}
@@ -96,7 +99,7 @@ export default function InvoiceDetail() {
         <div className={`card border-2 ${d.dupOpen ? 'border-amber-300 bg-amber-50' : 'border-slate-200'}`}>
           <h3 className="mb-1 font-semibold">{d.dupOpen ? '⚠ ' : '✓ '}No Inv {d.number} dipakai {d.dupCount} invoice</h3>
           <p className="mb-2 text-xs text-slate-600">Di sheet asal nomor ini ada di beberapa baris, dan semuanya diimport apa adanya tanpa diubah. <Link className="underline" to={`/${isSale ? 'penjualan' : 'pembelian'}?q=${encodeURIComponent(d.number)}`}>Lihat semua invoice nomor ini</Link>. Beri catatan (mis. "baris tambahan invoice yang sama" / "salah nomor di sheet, seharusnya …").</p>
-          {perms.note && (
+          {perms[`${F}.update`] && (
             <div className="flex flex-col gap-2 sm:flex-row">
               <input className="inp flex-1" placeholder="Catatan No Inv dobel" value={dNote} onChange={(e) => setDupNote(e.target.value)} />
               <button className="btn-ghost" onClick={saveDupNote} disabled={a.busy}>Simpan catatan</button>
@@ -112,11 +115,11 @@ export default function InvoiceDetail() {
             ? <p className="text-sm">Nominal di sheet asal <b>{rp(d.imported_total - d.hh_disc)}</b>, tagihan rumus Hari-Hari <b>{rp(d.total - d.hh_disc)}</b>, selisih <b>{rp(d.importDiff)}</b>.</p>
             : <p className="text-sm">Total di sheet asal <b>{rp(d.imported_total)}</b>, hitungan (jumlah × harga) <b>{rp(d.total)}</b>, selisih <b>{rp(d.importDiff)}</b>.</p>}
           <p className="mb-2 text-xs text-slate-600">Pilih salah satu: <b>ubah baris</b> (Edit) bila ada yang salah ketik, atau <b>tulis justifikasi</b>. Kalau angka sheet yang benar, tombol "Samakan dengan total sheet" akan menambah penyesuaian sebesar selisih.</p>
-          {perms.note && (
+          {perms[`${F}.update`] && (
             <div className="flex flex-col gap-2 sm:flex-row">
               <input className="inp flex-1" placeholder="Justifikasi, mis. ongkir tidak tercatat di kolom" value={note} onChange={(e) => setDiffNote(e.target.value)} />
               <button className="btn-ghost" onClick={saveDiffNote} disabled={a.busy}>Simpan justifikasi</button>
-              {perms.adjust && d.diffOpen && <button className="btn-primary" onClick={acceptSheet} disabled={a.busy}>Samakan dengan total sheet</button>}
+              {perms['penyesuaian.insert'] && d.diffOpen && <button className="btn-primary" onClick={acceptSheet} disabled={a.busy}>Samakan dengan total sheet</button>}
             </div>
           )}
         </div>
@@ -163,7 +166,7 @@ export default function InvoiceDetail() {
                     <td className="p-1">{tgl(x.date)}</td><td className="p-1">{METHOD[x.method]}</td><td className="p-1 text-xs">{x.reference}</td>
                     <td className="p-1 text-right font-medium">{rp(x.amount)}</td>
                     <td className="p-1 text-right text-xs text-slate-500">{x.payment_amount !== x.amount ? `dari pembayaran ${rp(x.payment_amount)}` : ''}</td>
-                    <td className="p-1">{perms.payment && <button className="text-xs text-sky-700 underline" onClick={() => setPayModal({ paymentId: x.payment_id })}>edit</button>}</td>
+                    <td className="p-1">{perms[`${PAY}.update`] && <button className="text-xs text-sky-700 underline" onClick={() => setPayModal({ paymentId: x.payment_id })}>edit</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -206,6 +209,9 @@ function Row({ k, v, b, cls = '' }) {
 // Panel alur persetujuan dokumen: Draft → Manager → CEO (terkunci). Tombol muncul sesuai izin & status.
 function WorkflowPanel({ d, perms, busy, wfAct }) {
   const st = d.wf_status; // 'draft' | 'manager' | 'ceo'
+  const F = d.kind === 'sale' ? 'penjualan' : 'pembelian';
+  const canApprove = perms[`${F}.approve`]; // Manager
+  const canRelease = perms[`${F}.release`]; // CEO
   const tone = st === 'ceo' ? 'border-green-300 bg-green-50' : st === 'manager' ? 'border-sky-300 bg-sky-50' : 'border-slate-200 bg-slate-50';
   const label = st === 'ceo' ? '🔒 Divalidasi CEO (terkunci)' : st === 'manager' ? '✔ Disetujui Manager — menunggu CEO' : '📝 Draft — menunggu persetujuan Manager';
   return (
@@ -220,13 +226,13 @@ function WorkflowPanel({ d, perms, busy, wfAct }) {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {perms.approve_manager && st === 'draft' &&
+          {canApprove && st === 'draft' &&
             <button className="btn-primary" disabled={busy} onClick={() => wfAct('approve-manager')}>✔ Setujui (Manager)</button>}
-          {perms.approve_manager && st === 'manager' &&
+          {canApprove && st === 'manager' &&
             <button className="btn-ghost" disabled={busy} onClick={() => wfAct('unapprove-manager', 'Batalkan persetujuan Manager? Dokumen kembali ke draft.')}>Batalkan (Manager)</button>}
-          {perms.approve_ceo && st === 'manager' &&
+          {canRelease && st === 'manager' &&
             <button className="btn-primary" disabled={busy} onClick={() => wfAct('approve-ceo', 'Validasi & KUNCI dokumen? Setelah ini hanya CEO yang bisa mengubah.')}>🔒 Validasi & Kunci (CEO)</button>}
-          {perms.approve_ceo && st === 'ceo' &&
+          {canRelease && st === 'ceo' &&
             <button className="btn-ghost" disabled={busy} onClick={() => wfAct('unapprove-ceo', 'Buka kunci dokumen? Kembali ke tahap Manager.')}>Buka kunci (CEO)</button>}
         </div>
       </div>

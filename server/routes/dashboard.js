@@ -2,7 +2,7 @@
 const express = require('express');
 const { round2, todayWIB, addDays, daysBetween } = require('../calc');
 const { loadInvoices } = require('../lib');
-const { can } = require('../auth');
+const { can, requirePerm } = require('../auth');
 const { movements, balanceOf } = require('./cash');
 
 const sum = (rows, f) => round2(rows.reduce((s, x) => s + f(x), 0));
@@ -10,7 +10,7 @@ const sum = (rows, f) => round2(rows.reduce((s, x) => s + f(x), 0));
 module.exports = function dashboardRoutes(pool) {
   const r = express.Router();
 
-  r.get('/dashboard', async (req, res) => {
+  r.get('/dashboard', requirePerm('dashboard.view'), async (req, res) => {
     const today = req.query.today || todayWIB();
     const month = today.slice(0, 8) + '01';
     const sales = await loadInvoices(pool, req.cid, 'i.kind = "sale"');
@@ -37,10 +37,13 @@ module.exports = function dashboardRoutes(pool) {
     const [accs] = await pool.query('SELECT * FROM accounts WHERE active = 1 AND company_id = ? ORDER BY sort_order, id', [req.cid]);
     const moves = await movements(pool, req.cid, { to: today });
     const [[setting]] = await pool.query("SELECT v FROM settings WHERE k = 'last_backup_at'");
-    // Workflow (Fase B): dokumen menunggu langkah Manager (draft) / CEO (sudah disetujui Manager). Hanya untuk pemegang izinnya.
+    // Workflow (Fase B): dokumen menunggu langkah Manager (draft) / CEO (sudah disetujui Manager). Per-jenis (v5.5.0):
+    // hanya dihitung untuk jenis yang boleh di-approve/release user ini.
     const allInv = sales.concat(buys);
-    const awaitingManager = can(req.user, 'approve_manager') ? allInv.filter((i) => i.wf_status === 'draft').length : 0;
-    const awaitingCeo = can(req.user, 'approve_ceo') ? allInv.filter((i) => i.wf_status === 'manager').length : 0;
+    const mgrOf = (i) => can(req.user, `${i.kind === 'sale' ? 'penjualan' : 'pembelian'}.approve`);
+    const ceoOf = (i) => can(req.user, `${i.kind === 'sale' ? 'penjualan' : 'pembelian'}.release`);
+    const awaitingManager = allInv.filter((i) => i.wf_status === 'draft' && mgrOf(i)).length;
+    const awaitingCeo = allInv.filter((i) => i.wf_status === 'manager' && ceoOf(i)).length;
 
     res.json({
       today,
@@ -66,8 +69,8 @@ module.exports = function dashboardRoutes(pool) {
         unallocatedPurchase: round2(unalloc.find((u) => u.kind === 'purchase')?.amt || 0),
       },
       topOverdue: [...byParty.values()].sort((a, b) => b.amount - a.amount).slice(0, 5),
-      // Keputusan #4: saldo kas hanya untuk pemegang izin 'cash' (master & finance).
-      cash: can(req.user, 'cash') ? accs.map((a) => ({ id: a.id, name: a.name, type: a.type, ...balanceOf(a, moves, today) })) : [],
+      // Saldo kas hanya untuk pemegang izin 'kas.view' (master & finance).
+      cash: can(req.user, 'kas.view') ? accs.map((a) => ({ id: a.id, name: a.name, type: a.type, ...balanceOf(a, moves, today) })) : [],
       approvals: { manager: awaitingManager, ceo: awaitingCeo },
       lastBackupAt: setting?.v || null,
     });

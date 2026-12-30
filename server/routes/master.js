@@ -1,5 +1,5 @@
 const express = require('express');
-const { requirePerm } = require('../auth');
+const { requirePerm, can } = require('../auth');
 const { bad, log, skey, reqStr, optStr, reqNum, HttpError } = require('../lib');
 
 const dupAs = (msg) => (e) => { throw e.code === 'ER_DUP_ENTRY' ? bad(msg) : e; };
@@ -7,7 +7,14 @@ const KINDS = ['customer', 'supplier'];
 
 module.exports = function masterRoutes(pool) {
   const r = express.Router();
-  const W = requirePerm('master');
+  // v5.5.0 izin granular. Data master dibaca lintas fitur (form invoice/pembayaran) → GET tetap untuk semua yang login;
+  // yang dijaga adalah TULIS. Nonaktifkan (active 1→0) = aksi "delete"; selain itu "update".
+  const assertPerm = (req, perm) => { if (!can(req.user, perm)) throw new HttpError(403, 'Anda tidak punya akses untuk aksi ini'); };
+  const assertMasterEdit = (req, feat, wasActive, body) => {
+    const deact = Number(wasActive) === 1 && (body.active === false || body.active === 0);
+    const act = deact ? 'delete' : 'update';
+    if (!can(req.user, `${feat}.${act}`)) throw new HttpError(403, `Anda tidak punya akses untuk ${deact ? 'menonaktifkan' : 'mengubah'} data ini`);
+  };
 
   // ===== Customer & supplier =====
   r.get('/parties', async (req, res) => {
@@ -27,21 +34,23 @@ module.exports = function masterRoutes(pool) {
   }
   // Customer/supplier milik perusahaan aktif (v4.0) - dipakai sebelum mengubah data turunannya.
   async function ownParty(req, id) {
-    const [[p]] = await pool.query('SELECT id, kind FROM parties WHERE id = ? AND company_id = ?', [id, req.cid]);
+    const [[p]] = await pool.query('SELECT id, kind, active FROM parties WHERE id = ? AND company_id = ?', [id, req.cid]);
     if (!p) throw new HttpError(404, 'Customer/supplier tidak ditemukan');
     return p;
   }
 
-  r.post('/parties', W, async (req, res) => {
+  r.post('/parties', async (req, res) => {
     if (!KINDS.includes(req.body.kind)) throw bad('Jenis tidak valid');
+    assertPerm(req, `${req.body.kind}.insert`);
     const p = partyBody(req.body);
     const [ins] = await pool.query('INSERT INTO parties SET ?', [{ kind: req.body.kind, company_id: req.cid, ...p, ...(req.body.kind === 'customer' ? {} : { gta_purchase: 0, hh_branch: 0 }) }]).catch(dupAs('Nama sudah ada'));
     await log(pool, req.user, 'create', req.body.kind, ins.insertId, p);
     res.json({ id: ins.insertId });
   });
 
-  r.put('/parties/:id', W, async (req, res) => {
+  r.put('/parties/:id', async (req, res) => {
     const own = await ownParty(req, req.params.id);
+    assertMasterEdit(req, own.kind, own.active, req.body);
     const p = { ...partyBody(req.body) };
     if (own.kind !== 'customer') Object.assign(p, { gta_purchase: 0, hh_branch: 0 });
     await pool.query('UPDATE parties SET ? WHERE id = ? AND company_id = ?', [p, own.id, req.cid]).catch(dupAs('Nama sudah ada'));
@@ -57,8 +66,9 @@ module.exports = function masterRoutes(pool) {
     res.json(rows);
   });
 
-  r.put('/parties/:id/prices', W, async (req, res) => {
-    await ownParty(req, req.params.id);
+  r.put('/parties/:id/prices', async (req, res) => {
+    const own = await ownParty(req, req.params.id);
+    assertPerm(req, `${own.kind}.update`);
     const rows = Array.isArray(req.body.prices) ? req.body.prices : [];
     const clean = rows.map((p) => [Number(req.params.id), Number(p.item_id), Number(p.unit_id), reqNum(p.price, 'Harga', { min: 0 }), optStr(p.note)]);
     const seen = new Set(clean.map((c) => `${c[1]}-${c[2]}`));
@@ -92,13 +102,16 @@ module.exports = function masterRoutes(pool) {
     kg_per_unit: b.kg_per_unit === '' || b.kg_per_unit == null ? null : reqNum(b.kg_per_unit, 'Kg per satuan', { min: 0, allowZero: false }),
     active: b.active === false || b.active === 0 ? 0 : 1,
   });
-  r.post('/units', W, async (req, res) => {
+  r.post('/units', requirePerm('satuan.insert'), async (req, res) => {
     const u = unitBody(req.body);
     const [ins] = await pool.query('INSERT INTO units SET ?', [u]).catch(dupAs('Satuan sudah ada'));
     await log(pool, req.user, 'create', 'unit', ins.insertId, u);
     res.json({ id: ins.insertId });
   });
-  r.put('/units/:id', W, async (req, res) => {
+  r.put('/units/:id', async (req, res) => {
+    const [[cur]] = await pool.query('SELECT active FROM units WHERE id = ?', [req.params.id]);
+    if (!cur) throw new HttpError(404, 'Satuan tidak ditemukan');
+    assertMasterEdit(req, 'satuan', cur.active, req.body);
     const u = unitBody(req.body);
     await pool.query('UPDATE units SET ? WHERE id = ?', [u, req.params.id]).catch(dupAs('Satuan sudah ada'));
     await log(pool, req.user, 'update', 'unit', Number(req.params.id), u);
@@ -111,13 +124,16 @@ module.exports = function masterRoutes(pool) {
     name: reqStr(b.name, 'Nama barang', 80), default_unit_id: reqNum(b.default_unit_id, 'Satuan'),
     sort_order: Number(b.sort_order) || 0, active: b.active === false || b.active === 0 ? 0 : 1,
   });
-  r.post('/items', W, async (req, res) => {
+  r.post('/items', requirePerm('barang.insert'), async (req, res) => {
     const it = itemBody(req.body);
     const [ins] = await pool.query('INSERT INTO items SET ?', [it]).catch(dupAs('Barang sudah ada'));
     await log(pool, req.user, 'create', 'item', ins.insertId, it);
     res.json({ id: ins.insertId });
   });
-  r.put('/items/:id', W, async (req, res) => {
+  r.put('/items/:id', async (req, res) => {
+    const [[cur]] = await pool.query('SELECT active FROM items WHERE id = ?', [req.params.id]);
+    if (!cur) throw new HttpError(404, 'Barang tidak ditemukan');
+    assertMasterEdit(req, 'barang', cur.active, req.body);
     const it = itemBody(req.body);
     await pool.query('UPDATE items SET ? WHERE id = ?', [it, req.params.id]).catch(dupAs('Barang sudah ada'));
     await log(pool, req.user, 'update', 'item', Number(req.params.id), it);
@@ -137,7 +153,7 @@ module.exports = function masterRoutes(pool) {
     if (all.has('last_backup_at')) out.last_backup_at = all.get('last_backup_at');
     res.json(out);
   });
-  r.put('/settings', requirePerm('settings'), async (req, res) => {
+  r.put('/settings', requirePerm('pengaturan.update'), async (req, res) => {
     const allowed = {
       company_name: (v) => reqStr(v, 'Nama perusahaan', 120), next_sale_no: (v) => String(reqNum(v, 'Nomor invoice berikutnya', { min: 1 })),
       company_address: (v) => optStr(v, 250) || '', company_phone: (v) => optStr(v, 60) || '',
@@ -150,7 +166,7 @@ module.exports = function masterRoutes(pool) {
     res.json({ ok: true });
   });
 
-  r.get('/logs', requirePerm('settings'), async (req, res) => {
+  r.get('/logs', requirePerm('pengaturan.view'), async (req, res) => {
     const limit = Math.min(Number(req.query.limit) || 200, 1000);
     // log perusahaan aktif + log umum (login, user, backup) yang tidak terikat perusahaan
     const [rows] = await pool.query('SELECT * FROM activity_log WHERE company_id = ? OR company_id IS NULL ORDER BY id DESC LIMIT ?', [req.cid, limit]);

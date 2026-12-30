@@ -1,11 +1,12 @@
 // Pembayaran: 1 pembayaran bisa dialokasikan ke banyak invoice, 1 invoice bisa menerima banyak pembayaran.
 const express = require('express');
-const { requirePerm } = require('../auth');
+const { can } = require('../auth');
 const { round2, EPS } = require('../calc');
 const { bad, log, tx, reqDate, reqNum, optStr, loadInvoices, HttpError } = require('../lib');
 
 const METHODS = ['cash', 'transfer', 'giro', 'lainnya'];
 const PARTY = { sale: 'customer', purchase: 'supplier' };
+const FEAT = { sale: 'uangmasuk', purchase: 'uangkeluar' }; // v5.5.0: izin per-jenis
 
 async function listPayments(db, cid, where, params) {
   const [rows] = await db.query(`SELECT p.*, pt.name AS party_name, u.name AS created_by_name, ac.name AS account_name,
@@ -18,7 +19,20 @@ async function listPayments(db, cid, where, params) {
 module.exports = function paymentRoutes(pool) {
   const r = express.Router();
 
-  r.get('/payments', async (req, res) => {
+  // Gerbang izin per-jenis: Uang Masuk (sale) vs Uang Keluar (purchase).
+  const denied = (res) => res.status(403).json({ error: 'Anda tidak punya akses untuk aksi ini' });
+  const needKind = (action) => (req, res, next) => {
+    const kind = PARTY[req.query.kind] ? req.query.kind : 'sale';
+    return can(req.user, `${FEAT[kind]}.${action}`) ? next() : denied(res);
+  };
+  const needBodyKind = (action) => (req, res, next) => {
+    const kind = req.body && req.body.kind;
+    if (!PARTY[kind]) return next(); // save() menolak jenis invalid dengan pesan 400
+    return can(req.user, `${FEAT[kind]}.${action}`) ? next() : denied(res);
+  };
+  const assertKind = (req, kind, action) => { if (!can(req.user, `${FEAT[kind]}.${action}`)) throw new HttpError(403, 'Anda tidak punya akses untuk aksi ini'); };
+
+  r.get('/payments', needKind('view'), async (req, res) => {
     const kind = PARTY[req.query.kind] ? req.query.kind : 'sale';
     const where = ['p.kind = ?'];
     const params = [kind];
@@ -33,6 +47,7 @@ module.exports = function paymentRoutes(pool) {
   r.get('/payments/:id', async (req, res) => {
     const [p] = await listPayments(pool, req.cid, 'p.id = ?', [req.params.id]);
     if (!p) throw new HttpError(404, 'Pembayaran tidak ditemukan');
+    assertKind(req, p.kind, 'view');
     const [allocs] = await pool.query(`SELECT a.*, i.number, i.date AS invoice_date FROM allocations a
       JOIN invoices i ON i.id = a.invoice_id WHERE a.payment_id = ? ORDER BY i.date, i.id`, [p.id]);
     res.json({ ...p, allocations: allocs });
@@ -44,6 +59,7 @@ module.exports = function paymentRoutes(pool) {
     if (id && !old) throw new HttpError(404, 'Pembayaran tidak ditemukan');
     const kind = old ? old.kind : b.kind;
     if (!PARTY[kind]) throw bad('Jenis pembayaran tidak valid');
+    if (id) assertKind(req, kind, 'update'); // create dijaga needBodyKind('insert') di route
     const [[party]] = await pool.query('SELECT id FROM parties WHERE id = ? AND kind = ? AND company_id = ?', [b.party_id, PARTY[kind], req.cid]);
     if (!party) throw bad('Pihak (customer/supplier) tidak ditemukan');
     if (!METHODS.includes(b.method)) throw bad('Metode bayar tidak valid');
@@ -94,12 +110,13 @@ module.exports = function paymentRoutes(pool) {
     res.json({ id: payId });
   }
 
-  r.post('/payments', requirePerm('payment'), (req, res) => save(req, res, null));
-  r.put('/payments/:id', requirePerm('payment'), (req, res) => save(req, res, Number(req.params.id)));
+  r.post('/payments', needBodyKind('insert'), (req, res) => save(req, res, null));
+  r.put('/payments/:id', (req, res) => save(req, res, Number(req.params.id))); // izin update dicek di save() (ikut jenis)
 
-  r.delete('/payments/:id', requirePerm('payment'), async (req, res) => {
+  r.delete('/payments/:id', async (req, res) => {
     const [p] = await listPayments(pool, req.cid, 'p.id = ?', [req.params.id]);
     if (!p) throw new HttpError(404, 'Pembayaran tidak ditemukan');
+    assertKind(req, p.kind, 'delete');
     const [[rec]] = await pool.query("SELECT id FROM bank_lines WHERE match_src = 'payment' AND match_id = ? AND status = 'matched'", [p.id]);
     if (rec) throw bad('Pembayaran ini sudah dicocokkan di rekonsiliasi bank. Batalkan cocoknya dulu.');
     await pool.query('DELETE FROM payments WHERE id = ?', [p.id]);

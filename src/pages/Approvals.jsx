@@ -38,7 +38,7 @@ export default function ApprovalsPage() {
   const q = useLoad(() => get('/approvals'), []);
   const a = useAction();
 
-  if (!perms.approve_manager && !perms.approve_ceo) return <ErrorBox error={{ message: 'Anda tidak punya akses ke persetujuan' }} />;
+  if (!perms['penjualan.approve'] && !perms['pembelian.approve'] && !perms['penjualan.release'] && !perms['pembelian.release']) return <ErrorBox error={{ message: 'Anda tidak punya akses ke persetujuan' }} />;
 
   const act = (url) => (r) => a.run(async () => { await post(`/invoices/${r.id}/${url}`, {}); q.reload(); });
   const x = q.data || {};

@@ -5,17 +5,24 @@ import { useConfirm } from '../lib/confirm';
 import { qty } from '../format';
 import WipeData from './WipeData';
 
-const TABS = [['customer', 'Customer'], ['supplier', 'Supplier'], ['items', 'Barang'], ['units', 'Satuan']];
-
 export default function MastersPage() {
-  const { company, user } = useAuth();
+  const { company, user, perms } = useAuth();
   const showMap = company && company.code !== 'APG'; // Pemetaan APG→GTA hanya relevan di perusahaan GTA
-  const tabs = [...TABS, ...(showMap ? [['mapping', 'Pemetaan APG→GTA']] : []), ...(user?.is_superadmin ? [['wipe', '⚠ Wipe Data']] : [])];
-  const [tab, setTab] = useState('customer');
-  const cur = tabs.some(([k]) => k === tab) ? tab : 'customer';
+  // v5.5.0: tiap tab master disaring izin granular 'view'-nya.
+  const tabs = [
+    perms['customer.view'] && ['customer', 'Customer'],
+    perms['supplier.view'] && ['supplier', 'Supplier'],
+    perms['barang.view'] && ['items', 'Barang'],
+    perms['satuan.view'] && ['satuan', 'Satuan'],
+    showMap && perms['pemetaan.view'] && ['mapping', 'Pemetaan APG→GTA'],
+    user?.is_superadmin && ['wipe', '⚠ Wipe Data'],
+  ].filter(Boolean);
+  const [tab, setTab] = useState(null);
+  const cur = tabs.some(([k]) => k === tab) ? tab : tabs[0]?.[0];
   return (
     <div>
       <PageTitle>Master Data</PageTitle>
+      {!tabs.length && <p className="text-sm text-slate-500">Anda tidak punya akses ke data master.</p>}
       <div className="mb-3 flex gap-1 overflow-x-auto border-b">
         {tabs.map(([k, v]) => <button key={k} className={`whitespace-nowrap px-3 py-1.5 text-sm ${cur === k ? 'border-b-2 border-brand-600 font-semibold' : 'text-slate-600'}`} onClick={() => setTab(k)}>{v}</button>)}
       </div>
@@ -40,7 +47,7 @@ function Parties({ kind }) {
     <div>
       <div className="mb-2 flex flex-wrap gap-2">
         <input className="inp max-w-xs" placeholder="Cari nama" value={q} onChange={(e) => setQ(e.target.value)} />
-        {perms.master && <button className="btn-primary" onClick={() => setEdit({ kind, name: '', phone: '', address: '', term_days: 30, price_rule: '', notes: '', active: 1 })}>+ {kind === 'customer' ? 'Customer' : 'Supplier'}</button>}
+        {perms[`${kind}.insert`] && <button className="btn-primary" onClick={() => setEdit({ kind, name: '', phone: '', address: '', term_days: 30, price_rule: '', notes: '', active: 1 })}>+ {kind === 'customer' ? 'Customer' : 'Supplier'}</button>}
       </div>
       <ErrorBox error={list.error} />
       <div className="overflow-x-auto rounded border border-slate-300 bg-white">
@@ -48,7 +55,7 @@ function Parties({ kind }) {
           <thead><tr><th>Nama</th><th>Telepon</th><th>Termin (hari)</th>{kind === 'customer' && <th>Aturan harga</th>}<th>Catatan</th><th>Status</th></tr></thead>
           <tbody>
             {rows.map((p) => (
-              <tr key={p.id} className={perms.master ? 'cursor-pointer hover:bg-sky-50' : ''} onClick={() => perms.master && setEdit(p)}>
+              <tr key={p.id} className={perms[`${kind}.update`] ? 'cursor-pointer hover:bg-sky-50' : ''} onClick={() => perms[`${kind}.update`] && setEdit(p)}>
                 <td className="font-medium">{p.name}{p.gta_purchase ? <span className="ml-1 rounded bg-teal-100 px-1 text-[10px] font-semibold text-teal-800" title="Penjualan ke customer ini = pembelian PT GTA dari APG">GTA</span> : null}{p.hh_branch ? <span className="ml-1 rounded bg-orange-100 px-1 text-[10px] font-semibold text-orange-800" title="Cabang Hari-Hari">HH</span> : null}</td><td>{p.phone}</td><td className="text-right">{p.term_days}</td>
                 {kind === 'customer' && <td className="max-w-[260px] truncate">{p.price_rule}</td>}
                 <td className="max-w-[260px] truncate">{p.notes}</td><td><Active v={p.active} /></td>
@@ -152,18 +159,18 @@ function SaleMapping() {
     <div>
       <p className="mb-3 rounded bg-sky-50 p-2 text-xs text-sky-800">Saat <b>Tarik dari APG</b>, selain nota pembelian GTA dari APG / Farm, tiap penjualan APG ke customer di kiri juga dibuatkan <b>draft penjualan GTA</b> ke customer di kanan (barang & jumlah sama, <b>harga jual kosong</b> → isi manual, lalu lewat alur persetujuan). Satu customer APG → satu customer GTA.</p>
       <ErrorBox error={a.error || q.error} />
-      {perms.master && <button className="btn-primary mb-2" onClick={() => setAdd({ apg_party_id: '', mode: 'pick', gta_party_id: '', gtaName: '' })}>+ Pemetaan</button>}
+      {perms['pemetaan.insert'] && <button className="btn-primary mb-2" onClick={() => setAdd({ apg_party_id: '', mode: 'pick', gta_party_id: '', gtaName: '' })}>+ Pemetaan</button>}
       <div className="overflow-x-auto rounded border border-slate-300 bg-white">
         <table className="sheet w-full border-collapse">
-          <thead><tr><th>Customer APG (jual ke)</th><th></th><th>Customer penjualan GTA</th>{perms.master && <th>Aksi</th>}</tr></thead>
+          <thead><tr><th>Customer APG (jual ke)</th><th></th><th>Customer penjualan GTA</th>{perms['pemetaan.delete'] && <th>Aksi</th>}</tr></thead>
           <tbody>
-            {!(d?.mappings?.length) && <tr><td colSpan={perms.master ? 4 : 3} className="p-3 text-center text-slate-500">Belum ada pemetaan.</td></tr>}
+            {!(d?.mappings?.length) && <tr><td colSpan={perms['pemetaan.delete'] ? 4 : 3} className="p-3 text-center text-slate-500">Belum ada pemetaan.</td></tr>}
             {(d?.mappings || []).map((m) => (
               <tr key={m.id}>
                 <td className="font-medium">{m.apg_name}</td>
                 <td className="text-center text-slate-400">→</td>
                 <td className="font-medium">{m.gta_name}</td>
-                {perms.master && <td><button className="text-red-600 underline" onClick={() => remove(m)} disabled={a.busy}>hapus</button></td>}
+                {perms['pemetaan.delete'] && <td><button className="text-red-600 underline" onClick={() => remove(m)} disabled={a.busy}>hapus</button></td>}
               </tr>
             ))}
           </tbody>
@@ -205,13 +212,13 @@ function Items() {
   const save = (e) => { e.preventDefault(); a.run(async () => { edit.id ? await put(`/items/${edit.id}`, edit) : await post('/items', edit); setEdit(null); list.reload(); }); };
   return (
     <div>
-      {perms.master && <button className="btn-primary mb-2" onClick={() => setEdit({ name: '', default_unit_id: units.data?.[0]?.id || '', sort_order: 100, active: 1 })}>+ Barang</button>}
+      {perms['barang.insert'] && <button className="btn-primary mb-2" onClick={() => setEdit({ name: '', default_unit_id: units.data?.[0]?.id || '', sort_order: 100, active: 1 })}>+ Barang</button>}
       <ErrorBox error={list.error} />
       <div className="overflow-x-auto rounded border border-slate-300 bg-white">
         <table className="sheet w-full border-collapse">
           <thead><tr><th>Urutan kolom</th><th>Nama barang (keterangan grade)</th><th>Satuan default</th><th>Status</th></tr></thead>
           <tbody>{(list.data || []).map((it) => (
-            <tr key={it.id} className={perms.master ? 'cursor-pointer hover:bg-sky-50' : ''} onClick={() => perms.master && setEdit(it)}>
+            <tr key={it.id} className={perms['barang.update'] ? 'cursor-pointer hover:bg-sky-50' : ''} onClick={() => perms['barang.update'] && setEdit(it)}>
               <td className="text-right">{it.sort_order}</td><td className="font-medium">{it.name}</td><td>{it.unit_name}</td><td><Active v={it.active} /></td>
             </tr>))}
           </tbody>
@@ -244,13 +251,13 @@ function Units() {
   const save = (e) => { e.preventDefault(); a.run(async () => { edit.id ? await put(`/units/${edit.id}`, edit) : await post('/units', edit); setEdit(null); list.reload(); }); };
   return (
     <div>
-      {perms.master && <button className="btn-primary mb-2" onClick={() => setEdit({ name: '', kg_per_unit: '', active: 1 })}>+ Satuan</button>}
+      {perms['satuan.insert'] && <button className="btn-primary mb-2" onClick={() => setEdit({ name: '', kg_per_unit: '', active: 1 })}>+ Satuan</button>}
       <ErrorBox error={list.error} />
       <div className="overflow-x-auto rounded border border-slate-300 bg-white">
         <table className="sheet w-full border-collapse">
           <thead><tr><th>Satuan</th><th>Setara kg (rata-rata)</th><th>Status</th></tr></thead>
           <tbody>{(list.data || []).map((u) => (
-            <tr key={u.id} className={perms.master ? 'cursor-pointer hover:bg-sky-50' : ''} onClick={() => perms.master && setEdit({ ...u, kg_per_unit: u.kg_per_unit ?? '' })}>
+            <tr key={u.id} className={perms['satuan.update'] ? 'cursor-pointer hover:bg-sky-50' : ''} onClick={() => perms['satuan.update'] && setEdit({ ...u, kg_per_unit: u.kg_per_unit ?? '' })}>
               <td className="font-medium">{u.name}</td><td className="text-right">{u.kg_per_unit == null ? '—' : `${qty(u.kg_per_unit)} kg`}</td><td><Active v={u.active} /></td>
             </tr>))}
           </tbody>

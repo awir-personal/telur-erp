@@ -5,6 +5,8 @@ const { bad, log, skey, tx, reqDate, reqNum, optStr, loadInvoices, HttpError } =
 const { isLocked, clearApprovals } = require('../workflow');
 
 const KIND = { sale: { party: 'customer', setting: 'next_sale_no', prefix: '' }, purchase: { party: 'supplier', setting: 'next_purchase_no', prefix: 'PB-' } };
+// Jenis dokumen ('sale'/'purchase') → nama fitur izin granular ('penjualan'/'pembelian').
+const FEAT = { sale: 'penjualan', purchase: 'pembelian' };
 const ADJ_TYPES = ['retur', 'susut', 'pembulatan', 'diskon', 'lainnya'];
 const lineSum = (lines) => round2(lines.reduce((s, l) => s + lineTotal(l), 0)); // total invoice = jumlah baris (penyesuaian terpisah)
 
@@ -89,7 +91,21 @@ async function applyInvoiceUpdate(c, cid, actor, id, b) {
 module.exports = function invoiceRoutes(pool) {
   const r = express.Router();
 
-  r.get('/invoices', async (req, res) => {
+  // Gerbang izin per-jenis (v5.5.0): penjualan.* vs pembelian.*. Jenis dari query (list) atau body (create);
+  // untuk rute :id jenis diketahui setelah dokumen dimuat → dicek inline via assertKind.
+  const denied = (res) => res.status(403).json({ error: 'Anda tidak punya akses untuk aksi ini' });
+  const needKind = (action) => (req, res, next) => {
+    const kind = KIND[req.query.kind] ? req.query.kind : 'sale';
+    return can(req.user, `${FEAT[kind]}.${action}`) ? next() : denied(res);
+  };
+  const needBodyKind = (action) => (req, res, next) => {
+    const kind = req.body && req.body.kind;
+    if (!KIND[kind]) return next(); // save() menolak jenis invalid dengan pesan 400 yang jelas
+    return can(req.user, `${FEAT[kind]}.${action}`) ? next() : denied(res);
+  };
+  const assertKind = (req, kind, action) => { if (!can(req.user, `${FEAT[kind]}.${action}`)) throw new HttpError(403, 'Anda tidak punya akses untuk aksi ini'); };
+
+  r.get('/invoices', needKind('view'), async (req, res) => {
     const kind = KIND[req.query.kind] ? req.query.kind : 'sale';
     const where = ['i.kind = ?'];
     const params = [kind];
@@ -108,6 +124,7 @@ module.exports = function invoiceRoutes(pool) {
 
   r.get('/invoices/:id', async (req, res) => {
     const inv = await getInvoice(pool, req.cid, req.params.id);
+    assertKind(req, inv.kind, 'view');
     const [allocs] = await pool.query(`SELECT a.id, a.amount, p.id AS payment_id, p.date, p.method, p.reference, p.amount AS payment_amount
       FROM allocations a JOIN payments p ON p.id = a.payment_id WHERE a.invoice_id = ? ORDER BY p.date, p.id`, [inv.id]);
     const [adjs] = await pool.query(`SELECT a.*, u.name AS created_by_name FROM adjustments a LEFT JOIN users u ON u.id = a.created_by
@@ -116,7 +133,7 @@ module.exports = function invoiceRoutes(pool) {
   });
 
   // Invoice yang masih ada sisa, untuk dialokasikan di form pembayaran.
-  r.get('/open-invoices', async (req, res) => {
+  r.get('/open-invoices', needKind('view'), async (req, res) => {
     const kind = KIND[req.query.kind] ? req.query.kind : 'sale';
     const rows = await loadInvoices(pool, req.cid, 'i.kind = ? AND i.party_id = ?', [kind, req.query.party_id]);
     res.json(rows.filter((x) => x.outstanding > 0).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id)
@@ -128,11 +145,11 @@ module.exports = function invoiceRoutes(pool) {
     const before = id ? await getInvoice(pool, req.cid, id) : null;
     const kind = id ? before.kind : b.kind;
     if (!KIND[kind]) throw bad('Jenis invoice tidak valid');
-    // Hak edit mengikuti status workflow: dokumen terkunci (sudah divalidasi CEO) hanya boleh diubah pemegang approve_ceo;
-    // selain itu cukup izin 'invoice'. (Create sudah dijaga requirePerm('invoice') di route.)
+    // Hak edit mengikuti status workflow: dokumen terkunci (sudah divalidasi CEO) hanya boleh diubah pemegang <kind>.release;
+    // selain itu butuh <kind>.update. (Create dijaga needBodyKind('insert') di route.)
     if (id) {
-      if (isLocked(before)) { if (!can(req.user, 'approve_ceo')) throw new HttpError(403, 'Dokumen sudah dikunci CEO — hanya CEO yang bisa mengubah'); }
-      else if (!can(req.user, 'invoice')) throw new HttpError(403, 'Anda tidak punya akses untuk mengubah invoice');
+      if (isLocked(before)) { if (!can(req.user, `${FEAT[kind]}.release`)) throw new HttpError(403, 'Dokumen sudah dikunci CEO — hanya CEO yang bisa mengubah'); }
+      else if (!can(req.user, `${FEAT[kind]}.update`)) throw new HttpError(403, 'Anda tidak punya akses untuk mengubah invoice');
     }
     // Validasi dasar lebih dulu.
     reqDate(b.date);
@@ -166,12 +183,13 @@ module.exports = function invoiceRoutes(pool) {
   }
   const slim = (l) => ({ item: l.item_name, unit: l.unit_name, qty: l.qty, price: l.price, cost: l.cost_price });
 
-  r.post('/invoices', requirePerm('invoice'), (req, res) => save(req, res, null));
+  r.post('/invoices', needBodyKind('insert'), (req, res) => save(req, res, null));
   r.put('/invoices/:id', (req, res) => save(req, res, Number(req.params.id))); // hak edit ditentukan di save() (ikut status workflow)
 
-  r.delete('/invoices/:id', requirePerm('invoice'), async (req, res) => {
+  r.delete('/invoices/:id', async (req, res) => {
     const inv = await getInvoice(pool, req.cid, req.params.id);
-    if (isLocked(inv) && !can(req.user, 'approve_ceo')) throw new HttpError(403, 'Dokumen sudah dikunci CEO — hanya CEO yang bisa menghapus');
+    if (isLocked(inv)) { if (!can(req.user, `${FEAT[inv.kind]}.release`)) throw new HttpError(403, 'Dokumen sudah dikunci CEO — hanya CEO yang bisa menghapus'); }
+    else assertKind(req, inv.kind, 'delete');
     if (inv.paid !== 0) throw bad('Invoice sudah ada pembayaran — hapus/ubah alokasi pembayarannya dulu');
     await pool.query('DELETE FROM invoices WHERE id = ?', [inv.id]);
     await log(pool, req.user, 'delete', `invoice_${inv.kind}`, inv.id, { number: inv.number, party: inv.party_name, total: inv.total, lines: inv.lines.map(slim) });
@@ -184,8 +202,9 @@ module.exports = function invoiceRoutes(pool) {
     await pool.query(`UPDATE invoices SET wf_${step}_by = ?, wf_${step}_name = ?, wf_${step}_at = ${user ? 'UTC_TIMESTAMP()' : 'NULL'} WHERE id = ?`, [now.by, now.name, id]);
   };
 
-  r.post('/invoices/:id/approve-manager', requirePerm('approve_manager'), async (req, res) => {
+  r.post('/invoices/:id/approve-manager', async (req, res) => {
     const inv = await getInvoice(pool, req.cid, req.params.id);
+    assertKind(req, inv.kind, 'approve');
     if (isLocked(inv)) throw bad('Dokumen sudah dikunci CEO');
     if (inv.wf_mgr_at) throw bad('Sudah disetujui Manager');
     await setStep(inv.id, 'mgr', req.user);
@@ -193,8 +212,9 @@ module.exports = function invoiceRoutes(pool) {
     res.json({ ok: true });
   });
 
-  r.post('/invoices/:id/unapprove-manager', requirePerm('approve_manager'), async (req, res) => {
+  r.post('/invoices/:id/unapprove-manager', async (req, res) => {
     const inv = await getInvoice(pool, req.cid, req.params.id);
+    assertKind(req, inv.kind, 'approve');
     if (isLocked(inv)) throw bad('Dokumen sudah dikunci CEO — batalkan validasi CEO dulu');
     if (!inv.wf_mgr_at) throw bad('Belum disetujui Manager');
     await setStep(inv.id, 'mgr', null);
@@ -202,8 +222,9 @@ module.exports = function invoiceRoutes(pool) {
     res.json({ ok: true });
   });
 
-  r.post('/invoices/:id/approve-ceo', requirePerm('approve_ceo'), async (req, res) => {
+  r.post('/invoices/:id/approve-ceo', async (req, res) => {
     const inv = await getInvoice(pool, req.cid, req.params.id);
+    assertKind(req, inv.kind, 'release');
     if (!inv.wf_mgr_at) throw bad('Harus disetujui Manager dulu');
     if (inv.wf_ceo_at) throw bad('Sudah divalidasi CEO');
     await setStep(inv.id, 'ceo', req.user);
@@ -211,8 +232,9 @@ module.exports = function invoiceRoutes(pool) {
     res.json({ ok: true });
   });
 
-  r.post('/invoices/:id/unapprove-ceo', requirePerm('approve_ceo'), async (req, res) => {
+  r.post('/invoices/:id/unapprove-ceo', async (req, res) => {
     const inv = await getInvoice(pool, req.cid, req.params.id);
+    assertKind(req, inv.kind, 'release');
     if (!inv.wf_ceo_at) throw bad('Belum divalidasi CEO');
     await setStep(inv.id, 'ceo', null); // buka kunci → kembali ke status "disetujui Manager"
     await log(pool, req.user, 'unapprove_ceo', `invoice_${inv.kind}`, inv.id, { number: inv.number });
@@ -220,8 +242,9 @@ module.exports = function invoiceRoutes(pool) {
   });
 
   // v3.3 Catatan untuk No Inv yang dipakai >1 invoice (hasil import apa adanya).
-  r.put('/invoices/:id/dup-note', requirePerm('note'), async (req, res) => {
+  r.put('/invoices/:id/dup-note', async (req, res) => {
     const inv = await getInvoice(pool, req.cid, req.params.id);
+    assertKind(req, inv.kind, 'update');
     const note = optStr(req.body.dup_note, 2000);
     await pool.query('UPDATE invoices SET dup_note = ? WHERE id = ?', [note, inv.id]);
     await log(pool, req.user, 'dup_note', `invoice_${inv.kind}`, inv.id, { number: inv.number, dupCount: inv.dupCount, note });
@@ -229,8 +252,9 @@ module.exports = function invoiceRoutes(pool) {
   });
 
   // Justifikasi selisih total sheet vs hitungan.
-  r.put('/invoices/:id/diff-note', requirePerm('note'), async (req, res) => {
+  r.put('/invoices/:id/diff-note', async (req, res) => {
     const inv = await getInvoice(pool, req.cid, req.params.id);
+    assertKind(req, inv.kind, 'update');
     const note = optStr(req.body.diff_note, 2000);
     await pool.query('UPDATE invoices SET diff_note = ? WHERE id = ?', [note, inv.id]);
     await log(pool, req.user, 'diff_note', `invoice_${inv.kind}`, inv.id, { importDiff: inv.importDiff, note });
@@ -240,7 +264,7 @@ module.exports = function invoiceRoutes(pool) {
   // ===== Penyesuaian (retur, susut, pembulatan, diskon, lainnya) =====
   // Dokumen terkunci CEO hanya boleh diubah pemegang approve_ceo (write-off/penyesuaian termasuk "mengubah").
   const assertCanEditLocked = (req, inv) => {
-    if (isLocked(inv) && !can(req.user, 'approve_ceo')) throw new HttpError(403, 'Dokumen sudah dikunci CEO — hanya CEO yang bisa mengubah');
+    if (isLocked(inv) && !can(req.user, `${FEAT[inv.kind]}.release`)) throw new HttpError(403, 'Dokumen sudah dikunci CEO — hanya CEO yang bisa mengubah');
   };
   async function addAdjustment(req, inv, a) {
     const [ins] = await pool.query('INSERT INTO adjustments SET ?', [{ invoice_id: inv.id, created_by: req.user.id, ...a }]);
@@ -249,7 +273,7 @@ module.exports = function invoiceRoutes(pool) {
     return ins.insertId;
   }
 
-  r.post('/invoices/:id/adjustments', requirePerm('adjust'), async (req, res) => {
+  r.post('/invoices/:id/adjustments', requirePerm('penyesuaian.insert'), async (req, res) => {
     const inv = await getInvoice(pool, req.cid, req.params.id);
     assertCanEditLocked(req, inv);
     const b = req.body;
@@ -263,13 +287,13 @@ module.exports = function invoiceRoutes(pool) {
 
   // Tombol pembulatan: menutup sisa (kurang atau lebih bayar) sebesar sisa saat ini.
   // Lebur antrean lama (Fase B): write-off di atas ambang Rp 100.000 ATAU pada dokumen terkunci wajib pemegang approve_ceo.
-  r.post('/invoices/:id/round', requirePerm('adjust'), async (req, res) => {
+  r.post('/invoices/:id/round', requirePerm('penyesuaian.insert'), async (req, res) => {
     const inv = await getInvoice(pool, req.cid, req.params.id);
     if (inv.outstanding === 0) throw bad('Tidak ada selisih');
     assertCanEditLocked(req, inv);
     const amount = inv.outstanding;
-    if (Math.abs(amount) > WRITEOFF_APPROVAL_LIMIT && !can(req.user, 'approve_ceo'))
-      throw new HttpError(403, `Write-off Rp ${amount} melebihi ambang Rp ${WRITEOFF_APPROVAL_LIMIT} — hanya CEO (approve_ceo) yang boleh.`);
+    if (Math.abs(amount) > WRITEOFF_APPROVAL_LIMIT && !can(req.user, 'penyesuaian.release'))
+      throw new HttpError(403, `Write-off Rp ${amount} melebihi ambang Rp ${WRITEOFF_APPROVAL_LIMIT} — hanya CEO (penyesuaian.release) yang boleh.`);
     const date = req.body.date ? reqDate(req.body.date) : todayWIB();
     const note = optStr(req.body.note) || `Pembulatan sisa ${amount}`;
     const id = await addAdjustment(req, inv, { date, type: 'pembulatan', amount, qty: null, note });
@@ -277,7 +301,7 @@ module.exports = function invoiceRoutes(pool) {
   });
 
   // Samakan dengan total sheet: tambah penyesuaian sebesar selisih import, wajib dengan alasan.
-  r.post('/invoices/:id/accept-import-total', requirePerm('adjust'), async (req, res) => {
+  r.post('/invoices/:id/accept-import-total', requirePerm('penyesuaian.insert'), async (req, res) => {
     const inv = await getInvoice(pool, req.cid, req.params.id);
     assertCanEditLocked(req, inv);
     if (!inv.importDiff) throw bad('Tidak ada selisih import');
@@ -288,10 +312,10 @@ module.exports = function invoiceRoutes(pool) {
     res.json({ ok: true });
   });
 
-  r.delete('/adjustments/:id', requirePerm('adjust'), async (req, res) => {
+  r.delete('/adjustments/:id', requirePerm('penyesuaian.delete'), async (req, res) => {
     const [[a]] = await pool.query('SELECT a.*, i.kind, i.wf_ceo_at FROM adjustments a JOIN invoices i ON i.id = a.invoice_id WHERE a.id = ? AND i.company_id = ?', [req.params.id, req.cid]);
     if (!a) throw new HttpError(404, 'Penyesuaian tidak ditemukan');
-    assertCanEditLocked(req, { wf_ceo_at: a.wf_ceo_at });
+    assertCanEditLocked(req, { wf_ceo_at: a.wf_ceo_at, kind: a.kind });
     await pool.query('DELETE FROM adjustments WHERE id = ?', [a.id]);
     await clearApprovals(pool, a.invoice_id); // menghapus penyesuaian = mengubah dokumen → kembali ke draft
     await log(pool, req.user, 'delete_adjust', `invoice_${a.kind}`, a.invoice_id, { type: a.type, amount: a.amount, note: a.note });

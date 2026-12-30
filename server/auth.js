@@ -86,11 +86,9 @@ function authenticate(pool) {
 }
 
 // Hak akses: izin diambil dari tabel role_permissions (bisa diatur master). TIDAK ada peran yang di-hardcode;
-// "master" hanyalah peran bibit yang semua izinnya tercentang. Daftar lengkap izin yang dikenal aplikasi:
-// 'approve' lama dipecah (Fase B) jadi dua langkah workflow: approve_manager (Manager menyetujui) & approve_ceo (CEO memvalidasi + mengunci).
-const ALL_PERMS = ['invoice', 'master', 'import', 'payment', 'adjust', 'note', 'view', 'cash', 'users', 'roles', 'settings', 'backup', 'approve_manager', 'approve_ceo'];
-// Izin pengelolaan sensitif: tidak boleh hilang dari pemegang aktif terakhir (aturan integritas b).
-const GUARD_PERMS = ['users', 'roles'];
+// "master" hanyalah peran bibit yang semua izinnya tercentang. Katalog izin GRANULAR (v5.5.0) = `fitur.aksi`
+// (mis. 'penjualan.insert') didefinisikan di perms.js; migrasi 013 menurunkan izin tiap peran dari izin lamanya.
+const { ALL_PERMS, GUARD_PERMS } = require('./perms');
 
 async function loadPerms(db, roleId) {
   if (!roleId) return new Set();

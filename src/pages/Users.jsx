@@ -15,7 +15,9 @@ export default function UsersPage() {
   const a = useAction();
   const confirm = useConfirm();
 
-  if (!perms.users) return <ErrorBox error={{ message: 'Anda tidak punya akses ke kelola user' }} />;
+  if (!perms['user.view']) return <ErrorBox error={{ message: 'Anda tidak punya akses ke kelola user' }} />;
+  const canIns = perms['user.insert'];
+  const canUpd = perms['user.update'];
 
   // Peran bisa BERBEDA tiap perusahaan. edit.roles = { <company_id>: role_id }.
   const rolesFor = (u) => Object.fromEntries(companies.map((c) => [c.id, u.companyRoles?.[c.id]?.role_id ?? u.role_id ?? roles[0]?.id]));
@@ -39,7 +41,7 @@ export default function UsersPage() {
 
   return (
     <div>
-      <PageTitle right={<button className="btn-primary" onClick={addUser} disabled={!roles.length || !companies.length}>+ User</button>}>Master User</PageTitle>
+      <PageTitle right={canIns && <button className="btn-primary" onClick={addUser} disabled={!roles.length || !companies.length}>+ User</button>}>Master User</PageTitle>
       <p className="mb-3 rounded bg-amber-50 p-2 text-xs text-amber-800">PIN disimpan terenkripsi satu arah: tidak ada yang bisa melihat PIN siapa pun, termasuk master. Master bisa <b>reset PIN</b>. Sistem lalu membuat PIN sementara yang tampil sekali, dan user wajib menggantinya saat login. Satu user bisa punya <b>peran berbeda tiap perusahaan</b>. Izin tiap peran diatur di menu <b>Peran</b>.</p>
       <ErrorBox error={a.error || list.error || rolesQ.error || cosQ.error} />
       <div className="overflow-x-auto rounded border border-slate-300 bg-white">
@@ -55,8 +57,8 @@ export default function UsersPage() {
                 <td>{u.active ? <span className="text-green-700">Aktif</span> : <span className="text-slate-400">Nonaktif</span>}{u.locked ? <span className="ml-1 text-red-600">· terkunci</span> : null}</td>
                 <td>{u.must_change_pin ? <span className="text-amber-700">PIN sementara (belum diganti)</span> : 'PIN pribadi'}</td>
                 <td className="space-x-2">
-                  <button className="text-sky-700 underline" onClick={() => openEdit(u)}>edit</button>
-                  {u.id !== user.id && <button className="text-red-600 underline" onClick={() => reset(u)}>reset PIN</button>}
+                  {canUpd ? <button className="text-sky-700 underline" onClick={() => openEdit(u)}>edit</button> : <span className="text-slate-400">—</span>}
+                  {canUpd && u.id !== user.id && <button className="text-red-600 underline" onClick={() => reset(u)}>reset PIN</button>}
                 </td>
               </tr>
             ))}

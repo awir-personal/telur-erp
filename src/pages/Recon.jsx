@@ -31,8 +31,8 @@ export default function Recon({ embedded = false }) {
             {banks.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
         </label>
-        {acc && perms.cash && <button className="btn-primary" onClick={() => setShowImport(true)}>⬆ Impor mutasi</button>}
-        {acc && perms.cash && <button className="btn-ghost" onClick={async () => { await post('/recon/auto-match', { account_id: acc }); reload(); }}>Cocokkan otomatis</button>}
+        {acc && perms['rekon.insert'] && <button className="btn-primary" onClick={() => setShowImport(true)}>⬆ Impor mutasi</button>}
+        {acc && perms['rekon.update'] && <button className="btn-ghost" onClick={async () => { await post('/recon/auto-match', { account_id: acc }); reload(); }}>Cocokkan otomatis</button>}
       </div>
       {!acc && <p className="text-sm text-slate-500">Pilih rekening, lalu impor file mutasi dari internet banking (BCA, BNI, Mandiri) atau file Laporan Arus Kas.</p>}
       <ErrorBox error={summary.error || lines.error} />
@@ -70,7 +70,7 @@ export default function Recon({ embedded = false }) {
                     <td className="text-right">{l.balance == null ? '' : rp(l.balance)}</td>
                     <td><span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${STATUS[l.status][1]}`}>{STATUS[l.status][0]}</span></td>
                     <td className="max-w-[280px] truncate">{l.match ? `${tgl(l.match.date)} · ${l.match.label}` : l.note || ''}</td>
-                    <td>{perms.cash && <button className="text-sky-700 underline" onClick={() => setLineModal(l)}>{l.status === 'unmatched' ? 'cocokkan' : 'ubah'}</button>}</td>
+                    <td>{perms['rekon.update'] && <button className="text-sky-700 underline" onClick={() => setLineModal(l)}>{l.status === 'unmatched' ? 'cocokkan' : 'ubah'}</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -109,7 +109,7 @@ function Batches({ account, onChange }) {
       <summary className="cursor-pointer font-semibold">Riwayat impor ({b.data.length})</summary>
       <table className="mt-2 w-full"><tbody>
         {b.data.map((x) => <tr key={x.batch} className="border-t border-slate-200"><td className="py-1">{x.batch}</td><td>{tgl(x.first)} – {tgl(x.last)}</td><td>{x.n} baris · {x.matched} cocok</td>
-          <td className="text-right">{perms.cash && <button className="text-red-600 underline" onClick={() => remove(x)}>hapus impor</button>}</td></tr>)}
+          <td className="text-right">{perms['rekon.delete'] && <button className="text-red-600 underline" onClick={() => remove(x)}>hapus impor</button>}</td></tr>)}
       </tbody></table>
     </details>
   );

@@ -103,12 +103,14 @@ function privateRoutes(pool) {
     res.json({ ok: true });
   });
 
-  // ===== Kelola user (izin 'users') =====
-  const canUsers = A.requirePerm('users');
+  // ===== Kelola user (izin 'user.*') =====
+  const canUserView = A.requirePerm('user.view');
+  const canUserIns = A.requirePerm('user.insert');
+  const canUserUpd = A.requirePerm('user.update');
 
   const companyIds = async () => (await pool.query('SELECT id FROM companies ORDER BY id'))[0].map((c) => c.id);
 
-  r.get('/users', canUsers, async (req, res) => {
+  r.get('/users', canUserView, async (req, res) => {
     const [rows] = await pool.query(`SELECT u.id, u.name, u.role_id, r.name AS role_name, u.active, u.must_change_pin, u.is_superadmin, u.created_at,
       (u.locked_until IS NOT NULL AND u.locked_until > UTC_TIMESTAMP()) AS locked
       FROM users u LEFT JOIN roles r ON r.id = u.role_id ORDER BY u.active DESC, u.name`);
@@ -155,7 +157,7 @@ function privateRoutes(pool) {
       await pool.query('INSERT INTO user_company_roles (user_id, company_id, role_id) VALUES (?,?,?) ON DUPLICATE KEY UPDATE role_id = VALUES(role_id)', [userId, Number(cid), role.id]);
   };
 
-  r.post('/users', canUsers, async (req, res) => {
+  r.post('/users', canUserIns, async (req, res) => {
     const name = reqStr(req.body.name, 'Nama', 60);
     const { def, map } = await pickRoles(req);
     const pin = A.randomPin();
@@ -170,7 +172,7 @@ function privateRoutes(pool) {
     }
   });
 
-  r.put('/users/:id', canUsers, async (req, res) => {
+  r.put('/users/:id', canUserUpd, async (req, res) => {
     const id = Number(req.params.id);
     const [[u]] = await pool.query('SELECT * FROM users WHERE id = ?', [id]);
     if (!u) throw bad('User tidak ditemukan');
@@ -200,7 +202,7 @@ function privateRoutes(pool) {
   });
 
   // PIN sementara ditampilkan SEKALI ke master; user wajib ganti saat login berikutnya.
-  r.post('/users/:id/reset-pin', canUsers, async (req, res) => {
+  r.post('/users/:id/reset-pin', canUserUpd, async (req, res) => {
     const id = Number(req.params.id);
     if (id === req.user.id) throw bad('Untuk PIN sendiri gunakan menu Ganti PIN');
     const [[u]] = await pool.query('SELECT id FROM users WHERE id = ?', [id]);

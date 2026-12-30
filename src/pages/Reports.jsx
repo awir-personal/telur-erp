@@ -6,17 +6,18 @@ import { addDays, qty, rp, tgl, today } from '../format';
 import { downloadXlsx, xlDate } from '../lib/excel';
 import { ProfitLoss, BalanceSheet, CashFlow, Journal, Ledger } from './FinanceReports';
 
-// Tab operasional (level 'view') + tab keuangan yang butuh izin 'cash' (keputusan #4).
+// v5.5.0: seluruh laporan (operasional + keuangan) butuh izin 'laporan.view'.
 const OPS_TABS = [['piutang', 'Umur Piutang'], ['hutang', 'Umur Hutang'], ['margin', 'Margin'], ['stok', 'Info Stok']];
 const FIN_TABS = [['labarugi', 'Laba Rugi'], ['neraca', 'Neraca'], ['aruskas', 'Arus Kas'], ['jurnal', 'Jurnal'], ['bukubesar', 'Buku Besar']];
 
 export default function ReportsPage() {
   const { perms } = useAuth();
-  const TABS = perms.cash ? [...OPS_TABS, ...FIN_TABS] : OPS_TABS;
+  const TABS = perms['laporan.view'] ? [...OPS_TABS, ...FIN_TABS] : [];
   const [tab, setTab] = useState('piutang');
   return (
     <div>
       <PageTitle>Laporan</PageTitle>
+      {!TABS.length && <p className="text-sm text-slate-500">Anda tidak punya akses ke laporan.</p>}
       <div className="no-print mb-3 flex gap-1 overflow-x-auto border-b border-slate-200">
         {TABS.map(([k, v]) => <button key={k} className={`whitespace-nowrap px-3 py-1.5 text-sm ${tab === k ? 'border-b-2 border-brand-600 font-semibold' : 'text-slate-600'}`} onClick={() => setTab(k)}>{v}</button>)}
       </div>

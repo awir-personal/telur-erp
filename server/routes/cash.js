@@ -1,7 +1,7 @@
 // Kas & Bank: master rekening, kategori, transaksi kas (biaya/pemasukan/modal/prive/transfer),
 // saldo & buku per rekening. Penerimaan/pembayaran invoice ikut masuk saldo kalau rekeningnya diisi.
 const express = require('express');
-const { requirePerm } = require('../auth');
+const { requirePerm, can } = require('../auth');
 const { round2, todayWIB } = require('../calc');
 const { bad, log, reqDate, reqNum, reqStr, optStr, HttpError } = require('../lib');
 
@@ -55,10 +55,16 @@ function balanceOf(account, moves, to) {
 
 module.exports = function cashRoutes(pool) {
   const r = express.Router();
-  const W = requirePerm('cash');
+  // v5.5.0 izin granular. Kas & Bank (saldo/buku/transaksi) = 'kas.*'; master Rekening & Kategori = 'rekening.*'.
+  // Nonaktifkan (active 1→0) rekening/kategori = aksi 'delete'; selain itu 'update'.
+  const KAS_VIEW = requirePerm('kas.view');
+  const assertRekEdit = (req, wasActive, body) => {
+    const deact = Number(wasActive) === 1 && (body.active === false || body.active === 0);
+    if (!can(req.user, `rekening.${deact ? 'delete' : 'update'}`)) throw new HttpError(403, `Anda tidak punya akses untuk ${deact ? 'menonaktifkan' : 'mengubah'} rekening/kategori`);
+  };
 
-  // ===== Rekening ===== (baca pun butuh izin 'cash' — keputusan #4)
-  r.get('/accounts', W, async (req, res) => res.json((await pool.query('SELECT * FROM accounts WHERE company_id = ? ORDER BY active DESC, sort_order, id', [req.cid]))[0]));
+  // ===== Rekening ===== (master di area Kas & Bank — izin 'rekening.*')
+  r.get('/accounts', requirePerm('rekening.view'), async (req, res) => res.json((await pool.query('SELECT * FROM accounts WHERE company_id = ? ORDER BY active DESC, sort_order, id', [req.cid]))[0]));
   const accBody = (b) => ({
     name: reqStr(b.name, 'Nama rekening', 80), type: b.type === 'bank' ? 'bank' : 'kas',
     bank: b.type === 'bank' ? optStr(b.bank, 30) : null, account_no: optStr(b.account_no, 40),
@@ -66,15 +72,16 @@ module.exports = function cashRoutes(pool) {
     opening_date: b.opening_date ? reqDate(b.opening_date, 'Tanggal saldo awal') : null,
     sort_order: Number(b.sort_order) || 0, active: b.active === false || b.active === 0 ? 0 : 1,
   });
-  r.post('/accounts', W, async (req, res) => {
+  r.post('/accounts', requirePerm('rekening.insert'), async (req, res) => {
     const a = accBody(req.body);
     const [ins] = await pool.query('INSERT INTO accounts SET ?', [{ ...a, company_id: req.cid }]).catch((e) => { throw e.code === 'ER_DUP_ENTRY' ? bad('Nama rekening sudah ada') : e; });
     await log(pool, req.user, 'create', 'account', ins.insertId, a);
     res.json({ id: ins.insertId });
   });
-  r.put('/accounts/:id', W, async (req, res) => {
-    const [[own]] = await pool.query('SELECT id FROM accounts WHERE id = ? AND company_id = ?', [req.params.id, req.cid]);
+  r.put('/accounts/:id', async (req, res) => {
+    const [[own]] = await pool.query('SELECT id, active FROM accounts WHERE id = ? AND company_id = ?', [req.params.id, req.cid]);
     if (!own) throw new HttpError(404, 'Rekening tidak ditemukan');
+    assertRekEdit(req, own.active, req.body);
     const a = accBody(req.body);
     await pool.query('UPDATE accounts SET ? WHERE id = ? AND company_id = ?', [a, own.id, req.cid]).catch((e) => { throw e.code === 'ER_DUP_ENTRY' ? bad('Nama rekening sudah ada') : e; });
     await log(pool, req.user, 'update', 'account', Number(req.params.id), a);
@@ -82,22 +89,25 @@ module.exports = function cashRoutes(pool) {
   });
 
   // ===== Kategori =====
-  r.get('/cash/categories', W, async (req, res) => res.json((await pool.query('SELECT * FROM cash_categories ORDER BY kind, active DESC, name'))[0]));
-  r.post('/cash/categories', W, async (req, res) => {
+  r.get('/cash/categories', requirePerm('rekening.view'), async (req, res) => res.json((await pool.query('SELECT * FROM cash_categories ORDER BY kind, active DESC, name'))[0]));
+  r.post('/cash/categories', requirePerm('rekening.insert'), async (req, res) => {
     if (!['biaya', 'pemasukan', 'modal', 'prive'].includes(req.body.kind)) throw bad('Jenis kategori tidak valid');
     const c = { kind: req.body.kind, name: reqStr(req.body.name, 'Nama kategori', 80) };
     const [ins] = await pool.query('INSERT INTO cash_categories SET ?', [c]).catch((e) => { throw e.code === 'ER_DUP_ENTRY' ? bad('Kategori sudah ada') : e; });
     await log(pool, req.user, 'create', 'cash_category', ins.insertId, c);
     res.json({ id: ins.insertId });
   });
-  r.put('/cash/categories/:id', W, async (req, res) => {
+  r.put('/cash/categories/:id', async (req, res) => {
+    const [[curc]] = await pool.query('SELECT active FROM cash_categories WHERE id = ?', [req.params.id]);
+    if (!curc) throw new HttpError(404, 'Kategori tidak ditemukan');
+    assertRekEdit(req, curc.active, req.body);
     const c = { name: reqStr(req.body.name, 'Nama kategori', 80), active: req.body.active === false || req.body.active === 0 ? 0 : 1 };
     await pool.query('UPDATE cash_categories SET ? WHERE id = ?', [c, req.params.id]).catch((e) => { throw e.code === 'ER_DUP_ENTRY' ? bad('Kategori sudah ada') : e; });
     res.json({ ok: true });
   });
 
   // ===== Saldo semua rekening =====
-  r.get('/cash/balances', W, async (req, res) => {
+  r.get('/cash/balances', KAS_VIEW, async (req, res) => {
     const asOf = req.query.as_of || todayWIB();
     const [accs] = await pool.query('SELECT * FROM accounts WHERE company_id = ? ORDER BY active DESC, sort_order, id', [req.cid]);
     const moves = await movements(pool, req.cid, { to: asOf });
@@ -108,7 +118,7 @@ module.exports = function cashRoutes(pool) {
   });
 
   // ===== Buku rekening (mutasi + saldo berjalan) =====
-  r.get('/cash/ledger', W, async (req, res) => {
+  r.get('/cash/ledger', KAS_VIEW, async (req, res) => {
     const [[acc]] = await pool.query('SELECT * FROM accounts WHERE id = ? AND company_id = ?', [req.query.account_id, req.cid]);
     if (!acc) throw new HttpError(404, 'Rekening tidak ditemukan');
     const to = req.query.to || todayWIB();
@@ -132,7 +142,7 @@ module.exports = function cashRoutes(pool) {
   });
 
   // ===== Transaksi kas =====
-  r.get('/cash/txns', W, async (req, res) => {
+  r.get('/cash/txns', KAS_VIEW, async (req, res) => {
     const where = ['c.company_id = ?'];
     const p = [req.cid];
     if (req.query.from) { where.push('c.date >= ?'); p.push(req.query.from); }
@@ -165,13 +175,13 @@ module.exports = function cashRoutes(pool) {
     if (accs.length !== ids.length) throw bad('Rekening tidak ditemukan');
     return t;
   }
-  r.post('/cash/txns', W, async (req, res) => {
+  r.post('/cash/txns', requirePerm('kas.insert'), async (req, res) => {
     const t = await txnBody(req.body, req.cid);
     const [ins] = await pool.query('INSERT INTO cash_txns SET ?', [{ ...t, company_id: req.cid, created_by: req.user.id }]);
     await log(pool, req.user, 'create', `cash_${t.kind}`, ins.insertId, t);
     res.json({ id: ins.insertId });
   });
-  r.put('/cash/txns/:id', W, async (req, res) => {
+  r.put('/cash/txns/:id', requirePerm('kas.update'), async (req, res) => {
     const [[old]] = await pool.query('SELECT * FROM cash_txns WHERE id = ? AND company_id = ?', [req.params.id, req.cid]);
     if (!old) throw new HttpError(404, 'Transaksi tidak ditemukan');
     const t = await txnBody(req.body, req.cid);
@@ -179,7 +189,7 @@ module.exports = function cashRoutes(pool) {
     await log(pool, req.user, 'update', `cash_${t.kind}`, old.id, { before: { date: old.date, amount: old.amount, account_id: old.account_id }, after: t });
     res.json({ ok: true });
   });
-  r.delete('/cash/txns/:id', W, async (req, res) => {
+  r.delete('/cash/txns/:id', requirePerm('kas.delete'), async (req, res) => {
     const [[old]] = await pool.query('SELECT * FROM cash_txns WHERE id = ? AND company_id = ?', [req.params.id, req.cid]);
     if (!old) throw new HttpError(404, 'Transaksi tidak ditemukan');
     const [[rec]] = await pool.query("SELECT id FROM bank_lines WHERE match_src = 'cash' AND match_id = ? AND status = 'matched'", [old.id]);

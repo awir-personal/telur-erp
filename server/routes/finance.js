@@ -15,8 +15,8 @@ const BACKUP_TABLES = ['users', 'settings', 'companies', 'parties', 'units', 'it
 module.exports = function financeRoutes(pool) {
   const r = express.Router();
   const range = (q) => ({ from: q.from || todayWIB().slice(0, 8) + '01', to: q.to || todayWIB() });
-  // Keputusan #4: laporan keuangan & kas hanya untuk pemegang izin 'cash' (master & finance), bukan admin.
-  const R = requirePerm('cash');
+  // Laporan keuangan & kas hanya untuk pemegang izin 'laporan.view' (master & finance), bukan admin.
+  const R = requirePerm('laporan.view');
 
   r.get('/coa', R, async (req, res) => res.json([...(await J.chartOfAccounts(pool, req.cid)).values()]));
 
@@ -99,7 +99,7 @@ module.exports = function financeRoutes(pool) {
     const [ls] = es.length ? await pool.query('SELECT * FROM journal_lines WHERE entry_id IN (?) ORDER BY id', [es.map((e) => e.id)]) : [[]];
     res.json(es.map((e) => ({ ...e, lines: ls.filter((l) => l.entry_id === e.id) })));
   });
-  r.post('/journals', requirePerm('cash'), async (req, res) => {
+  r.post('/journals', requirePerm('kas.insert'), async (req, res) => {
     const date = reqDate(req.body.date);
     const memo = reqStr(req.body.memo, 'Keterangan');
     const coa = await J.chartOfAccounts(pool, req.cid);
@@ -122,7 +122,7 @@ module.exports = function financeRoutes(pool) {
     await log(pool, req.user, 'create', 'journal', id, { date, memo, lines });
     res.json({ id });
   });
-  r.delete('/journals/:id', requirePerm('cash'), async (req, res) => {
+  r.delete('/journals/:id', requirePerm('kas.delete'), async (req, res) => {
     const [[e]] = await pool.query('SELECT * FROM journal_entries WHERE id = ? AND company_id = ?', [req.params.id, req.cid]);
     if (!e) throw new HttpError(404, 'Jurnal tidak ditemukan');
     const [ls] = await pool.query('SELECT coa, debit, credit FROM journal_lines WHERE entry_id = ?', [e.id]);
@@ -131,8 +131,8 @@ module.exports = function financeRoutes(pool) {
     res.json({ ok: true });
   });
 
-  // ===== Backup (izin 'backup') =====
-  r.get('/backup', requirePerm('backup'), async (req, res) => {
+  // ===== Backup (izin 'backup.view') =====
+  r.get('/backup', requirePerm('backup.view'), async (req, res) => {
     const tables = {};
     for (const t of BACKUP_TABLES) tables[t] = (await pool.query(`SELECT * FROM \`${t}\``))[0];
     const [mig] = await pool.query('SELECT id FROM schema_migrations');

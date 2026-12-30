@@ -8,17 +8,21 @@ import { firstOfMonth, rp, tgl, today } from '../format';
 import Recon from './Recon';
 import PaymentsPage from './Payments';
 
-// v5.3: Uang Masuk & Uang Keluar digabung jadi tab di sini (keputusan user). Tab pembayaran
-// disaring izin `payment`, tab kas oleh `cash`; menu "Kas & Bank" tampil kalau punya salah satu.
-const PAY_TABS = [['uangmasuk', 'Uang Masuk'], ['uangkeluar', 'Uang Keluar']];
-const CASH_TABS = [['saldo', 'Saldo & Buku Rekening'], ['txn', 'Biaya / Pemasukan / Transfer'], ['rekon', 'Rekonsiliasi Bank'], ['master', 'Rekening & Kategori']];
+// v5.3: Uang Masuk & Uang Keluar digabung jadi tab di sini. v5.5.0: tiap tab disaring izin GRANULAR 'view' fiturnya.
 const KIND = { biaya: 'Biaya', pemasukan: 'Pemasukan lain', modal: 'Setoran modal', prive: 'Penarikan pemilik', transfer: 'Transfer antar rekening' };
 const OUT = ['biaya', 'prive'];
 
 export default function KasBank() {
   const { perms } = useAuth();
   const [sp, setSp] = useSearchParams();
-  const tabs = [...(perms.payment ? PAY_TABS : []), ...(perms.cash ? CASH_TABS : [])];
+  const tabs = [
+    perms['uangmasuk.view'] && ['uangmasuk', 'Uang Masuk'],
+    perms['uangkeluar.view'] && ['uangkeluar', 'Uang Keluar'],
+    perms['kas.view'] && ['saldo', 'Saldo & Buku Rekening'],
+    perms['kas.view'] && ['txn', 'Biaya / Pemasukan / Transfer'],
+    perms['rekon.view'] && ['rekon', 'Rekonsiliasi Bank'],
+    perms['rekening.view'] && ['master', 'Rekening & Kategori'],
+  ].filter(Boolean);
   const tab = tabs.some(([k]) => k === sp.get('tab')) ? sp.get('tab') : tabs[0]?.[0];
   const setTab = (k) => setSp(k === tabs[0]?.[0] ? {} : { tab: k }, { replace: true });
   return (
@@ -126,7 +130,7 @@ function Txns() {
         <label><span className="lbl">Dari</span><input type="date" className="inp" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></label>
         <label><span className="lbl">Sampai</span><input type="date" className="inp" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></label>
         <label><span className="lbl">Jenis</span><select className="inp" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}><option value="">Semua</option>{Object.entries(KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-        {perms.cash && <button className="btn-primary ml-auto" onClick={() => setEdit({ date: today(), kind: 'biaya', account_id: '', to_account_id: '', category_id: '', amount: '', reference: '', note: '' })}>+ Catat transaksi</button>}
+        {perms['kas.insert'] && <button className="btn-primary ml-auto" onClick={() => setEdit({ date: today(), kind: 'biaya', account_id: '', to_account_id: '', category_id: '', amount: '', reference: '', note: '' })}>+ Catat transaksi</button>}
       </div>
       <ErrorBox error={list.error || a.error} />
       <div className="overflow-x-auto rounded border border-slate-300 bg-white">
@@ -139,7 +143,7 @@ function Txns() {
                 <td>{tgl(t.date)}</td><td>{KIND[t.kind]}</td><td>{t.kind === 'transfer' ? `→ ${t.to_account_name}` : t.category_name}</td><td>{t.account_name}</td>
                 <td className={`text-right font-semibold ${OUT.includes(t.kind) ? 'text-red-600' : t.kind === 'transfer' ? '' : 'text-green-700'}`}>{rp(t.amount)}</td>
                 <td className="max-w-[280px] truncate">{[t.reference, t.note].filter(Boolean).join(' · ')}</td><td>{t.created_by_name}</td>
-                <td className="space-x-2">{perms.cash && <><button className="text-sky-700 underline" onClick={() => setEdit(t)}>edit</button><button className="text-red-600 underline" onClick={() => remove(t)}>hapus</button></>}</td>
+                <td className="space-x-2">{perms['kas.update'] && <button className="text-sky-700 underline" onClick={() => setEdit(t)}>edit</button>}{perms['kas.delete'] && <button className="text-red-600 underline" onClick={() => remove(t)}>hapus</button>}</td>
               </tr>
             ))}
           </tbody>
@@ -198,22 +202,22 @@ function Master() {
     <div className="grid gap-3 lg:grid-cols-2">
       <div className="card">
         <div className="mb-2 flex items-center justify-between"><h3 className="font-semibold">Rekening</h3>
-          {perms.cash && <button className="btn-primary py-1 text-xs" onClick={() => setAcc({ name: '', type: 'bank', bank: 'BCA', account_no: '', opening_balance: 0, opening_date: today(), sort_order: 10, active: 1 })}>+ Rekening</button>}</div>
+          {perms['rekening.insert'] && <button className="btn-primary py-1 text-xs" onClick={() => setAcc({ name: '', type: 'bank', bank: 'BCA', account_no: '', opening_balance: 0, opening_date: today(), sort_order: 10, active: 1 })}>+ Rekening</button>}</div>
         <table className="sheet w-full border-collapse">
           <thead><tr><th>Nama</th><th>Jenis</th><th>No. rekening</th><th>Saldo awal</th><th>Per tanggal</th></tr></thead>
           <tbody>{(accs.data || []).map((x) => (
-            <tr key={x.id} className={`${perms.cash ? 'cursor-pointer hover:bg-sky-50' : ''} ${x.active ? '' : 'text-slate-400'}`} onClick={() => perms.cash && setAcc({ ...x, opening_date: x.opening_date || '' })}>
+            <tr key={x.id} className={`${perms['rekening.update'] ? 'cursor-pointer hover:bg-sky-50' : ''} ${x.active ? '' : 'text-slate-400'}`} onClick={() => perms['rekening.update'] && setAcc({ ...x, opening_date: x.opening_date || '' })}>
               <td className="font-medium">{x.name}</td><td>{x.type === 'bank' ? x.bank || 'Bank' : 'Kas'}</td><td>{x.account_no}</td><td className="text-right">{rp(x.opening_balance)}</td><td>{tgl(x.opening_date) || '—'}</td>
             </tr>))}</tbody>
         </table>
       </div>
       <div className="card">
         <div className="mb-2 flex items-center justify-between"><h3 className="font-semibold">Kategori</h3>
-          {perms.cash && <button className="btn-primary py-1 text-xs" onClick={() => setCat({ kind: 'biaya', name: '', active: 1 })}>+ Kategori</button>}</div>
+          {perms['rekening.insert'] && <button className="btn-primary py-1 text-xs" onClick={() => setCat({ kind: 'biaya', name: '', active: 1 })}>+ Kategori</button>}</div>
         <table className="sheet w-full border-collapse">
           <thead><tr><th>Jenis</th><th>Nama</th><th>Status</th></tr></thead>
           <tbody>{(cats.data || []).map((c) => (
-            <tr key={c.id} className={perms.cash ? 'cursor-pointer hover:bg-sky-50' : ''} onClick={() => perms.cash && setCat(c)}>
+            <tr key={c.id} className={perms['rekening.update'] ? 'cursor-pointer hover:bg-sky-50' : ''} onClick={() => perms['rekening.update'] && setCat(c)}>
               <td>{KIND[c.kind]}</td><td className="font-medium">{c.name}</td><td>{c.active ? 'Aktif' : <span className="text-slate-400">Nonaktif</span>}</td>
             </tr>))}</tbody>
         </table>

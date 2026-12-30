@@ -26,12 +26,12 @@ export default function Dashboard() {
     x.todo.dupOpen > 0 && [`${x.todo.dupOpen} invoice ber-No Inv dobel (hasil import) belum diberi catatan`, '/penjualan'],
     x.todo.zeroPrice > 0 && [`${x.todo.zeroPrice} invoice/nota dengan harga kosong`, '/penjualan'],
     x.todo.overpaid > 0 && [`${x.todo.overpaid} invoice/nota lebih bayar`, '/penjualan'],
-    perms.payment && x.todo.unallocatedSale > 0 && [`Uang masuk Rp ${rp(x.todo.unallocatedSale)} belum dialokasikan ke invoice`, '/kas?tab=uangmasuk'],
-    perms.payment && x.todo.unallocatedPurchase > 0 && [`Uang keluar ke supplier Rp ${rp(x.todo.unallocatedPurchase)} belum dialokasikan`, '/kas?tab=uangkeluar'],
+    perms['uangmasuk.view'] && x.todo.unallocatedSale > 0 && [`Uang masuk Rp ${rp(x.todo.unallocatedSale)} belum dialokasikan ke invoice`, '/kas?tab=uangmasuk'],
+    perms['uangkeluar.view'] && x.todo.unallocatedPurchase > 0 && [`Uang keluar ke supplier Rp ${rp(x.todo.unallocatedPurchase)} belum dialokasikan`, '/kas?tab=uangkeluar'],
     x.payable.dueSoonCount > 0 && [`${x.payable.dueSoonCount} nota supplier jatuh tempo ≤ 7 hari (Rp ${rp(x.payable.dueSoon)})`, '/laporan'],
-    perms.approve_manager && x.approvals?.manager > 0 && [`${x.approvals.manager} dokumen menunggu persetujuan Manager`, '/persetujuan'],
-    perms.approve_ceo && x.approvals?.ceo > 0 && [`${x.approvals.ceo} dokumen menunggu validasi CEO`, '/persetujuan'],
-    perms.backup && (!x.lastBackupAt || (Date.now() - Date.parse(x.lastBackupAt)) / 86400000 > 7) &&
+    (perms['penjualan.approve'] || perms['pembelian.approve']) && x.approvals?.manager > 0 && [`${x.approvals.manager} dokumen menunggu persetujuan Manager`, '/persetujuan'],
+    (perms['penjualan.release'] || perms['pembelian.release']) && x.approvals?.ceo > 0 && [`${x.approvals.ceo} dokumen menunggu validasi CEO`, '/persetujuan'],
+    perms['backup.view'] && (!x.lastBackupAt || (Date.now() - Date.parse(x.lastBackupAt)) / 86400000 > 7) &&
       [x.lastBackupAt ? `Backup terakhir ${tgl(x.lastBackupAt.slice(0, 10))}, sudah lebih dari 7 hari` : 'Belum pernah backup database', '/pengaturan'],
   ].filter(Boolean);
 
@@ -70,7 +70,7 @@ export default function Dashboard() {
             </table>
           )}
         </div>
-        {perms.cash && (
+        {perms['kas.view'] && (
         <div className="card">
           <h3 className="mb-2 font-semibold">Saldo kas & bank</h3>
           <table className="w-full text-sm">

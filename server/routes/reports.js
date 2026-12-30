@@ -11,7 +11,7 @@ module.exports = function reportRoutes(pool) {
   const kindOf = (k) => (k === 'purchase' ? 'purchase' : 'sale');
 
   // Umur piutang (sale) / hutang (purchase) per pihak.
-  r.get('/reports/aging', async (req, res) => {
+  r.get('/reports/aging', requirePerm('laporan.view'), async (req, res) => {
     const kind = kindOf(req.query.kind);
     const asOf = req.query.as_of || todayWIB();
     const invs = (await loadInvoices(pool, req.cid, 'i.kind = ? AND i.date <= ?', [kind, asOf])).filter((i) => Math.abs(i.outstanding) >= EPS);
@@ -40,7 +40,7 @@ module.exports = function reportRoutes(pool) {
   });
 
   // Margin penjualan: harga jual vs harga beli yang diketik per baris invoice.
-  r.get('/reports/margin', async (req, res) => {
+  r.get('/reports/margin', requirePerm('laporan.view'), async (req, res) => {
     const from = req.query.from || addDays(todayWIB(), -30);
     const to = req.query.to || todayWIB();
     const invs = await loadInvoices(pool, req.cid, 'i.kind = "sale" AND i.date BETWEEN ? AND ?', [from, to]);
@@ -64,7 +64,7 @@ module.exports = function reportRoutes(pool) {
   });
 
   // Info stok: pembelian masuk vs penjualan keluar per barang (dikonversi ke kg bila satuan punya kg_per_unit).
-  r.get('/reports/stock', async (req, res) => {
+  r.get('/reports/stock', requirePerm('laporan.view'), async (req, res) => {
     const from = req.query.from || addDays(todayWIB(), -30);
     const to = req.query.to || todayWIB();
     const [rows] = await pool.query(`SELECT i.kind, i.date, it.name AS item, it.sort_order, u.name AS unit, u.kg_per_unit, l.qty
@@ -134,7 +134,7 @@ module.exports = function reportRoutes(pool) {
     return plan;
   }
 
-  r.post('/import/preview', requirePerm('import'), async (req, res) => {
+  r.post('/import/preview', requirePerm('import.view'), async (req, res) => {
     const plan = await planOf(pool, req.cid, req.body);
     delete plan.isHH;
     const ex = await existingImports(pool, req.cid, plan.invoices);
@@ -142,7 +142,7 @@ module.exports = function reportRoutes(pool) {
     res.json(plan);
   });
 
-  r.post('/import/commit', requirePerm('import'), async (req, res) => {
+  r.post('/import/commit', requirePerm('import.insert'), async (req, res) => {
     const plan = await planOf(pool, req.cid, req.body);
     if (plan.errors.length && !req.body.ignoreErrors) throw bad('Masih ada baris error — perbaiki sheet atau centang "lewati baris error"');
     const result = await tx(pool, async (c) => {
@@ -209,10 +209,10 @@ module.exports = function reportRoutes(pool) {
       // Pembayaran (kolom Nominal) baris itu: dialokasikan ke invoice barisnya dulu, sisanya ke invoice lain
       // bernomor SAMA & customer sama (mis. 3860: Nominal di baris ke-2 membayar baris ke-1 juga). Angka sheet
       // tidak diubah; sisa yang tetap tak teralokasi jadi "uang masuk belum dialokasikan".
-      // Pemisahan tugas (keputusan #3): pembayaran HANYA dibuat bila pengimpor punya izin 'payment'.
+      // Pemisahan tugas (keputusan #3): pembayaran HANYA dibuat bila pengimpor boleh menambah Uang Masuk.
       // Tanpa izin itu, invoice tetap masuk tapi Nominal diabaikan — biar finance yang mencatat pembayaran.
       let paymentsSkipped = 0;
-      const mayPay = can(req.user, 'payment');
+      const mayPay = can(req.user, 'uangmasuk.insert');
       for (const d of done) {
         if (!mayPay) { paymentsSkipped += d.inv.payments.length; continue; }
         const targets = [d, ...done.filter((o) => o !== d && o.inv.number === d.inv.number && o.partyId === d.partyId)];

@@ -13,7 +13,11 @@ const CAND_DAYS = 31;
 
 module.exports = function reconRoutes(pool) {
   const r = express.Router();
-  const W = requirePerm('cash');
+  // v5.5.0 izin granular: Rekonsiliasi Bank = 'rekon.*'. view=baca, insert=impor, update=cocok/ubah, delete=hapus batch.
+  const RV = requirePerm('rekon.view');
+  const RI = requirePerm('rekon.insert');
+  const RU = requirePerm('rekon.update');
+  const RD = requirePerm('rekon.delete');
 
   // v4.0: rekening & baris mutasi hanya milik perusahaan aktif.
   async function account(req, id) {
@@ -64,7 +68,7 @@ module.exports = function reconRoutes(pool) {
     mapping: b.mapping || null, headerRow: b.mapping ? Number(b.headerRow) - 1 : undefined,
   });
 
-  r.post('/recon/preview', W, async (req, res) => {
+  r.post('/recon/preview', RV, async (req, res) => {
     const a = await account(req, req.body.account_id);
     const p = parseBody(req.body);
     if (p.error) return res.json({ error: p.error, columns: (req.body.rows || []).slice(0, 15) });
@@ -75,7 +79,7 @@ module.exports = function reconRoutes(pool) {
     res.json({ ...p, columns: (req.body.rows || []).slice(Math.max(0, p.headerRow - 1), p.headerRow + 4) });
   });
 
-  r.post('/recon/import', W, async (req, res) => {
+  r.post('/recon/import', RI, async (req, res) => {
     const a = await account(req, req.body.account_id);
     const p = parseBody(req.body);
     if (p.error) throw bad(p.error);
@@ -91,12 +95,12 @@ module.exports = function reconRoutes(pool) {
     res.json({ read: p.lines.length, inserted, duplicates: p.lines.length - inserted, autoMatched: matched });
   });
 
-  r.post('/recon/auto-match', W, async (req, res) => {
+  r.post('/recon/auto-match', RU, async (req, res) => {
     const a = await account(req, req.body.account_id);
     res.json({ matched: await autoMatch(req.cid, a.id) });
   });
 
-  r.get('/recon/lines', W, async (req, res) => {
+  r.get('/recon/lines', RV, async (req, res) => {
     const a = await account(req, req.query.account_id);
     const where = ['l.account_id = ?'];
     const p = [a.id];
@@ -110,7 +114,7 @@ module.exports = function reconRoutes(pool) {
   });
 
   // Ringkasan: saldo menurut bank vs menurut sistem pada tanggal mutasi terakhir.
-  r.get('/recon/summary', W, async (req, res) => {
+  r.get('/recon/summary', RV, async (req, res) => {
     const a = await account(req, req.query.account_id);
     const [[last]] = await pool.query('SELECT date, balance FROM bank_lines WHERE account_id = ? AND balance IS NOT NULL ORDER BY date DESC, id DESC LIMIT 1', [a.id]);
     const [[range]] = await pool.query('SELECT MIN(date) AS first, MAX(date) AS last FROM bank_lines WHERE account_id = ?', [a.id]);
@@ -128,7 +132,7 @@ module.exports = function reconRoutes(pool) {
     });
   });
 
-  r.get('/recon/candidates', W, async (req, res) => {
+  r.get('/recon/candidates', RV, async (req, res) => {
     const l = await lineOf(req, req.query.line_id);
     const items = (await systemItems(req.cid, l.account_id)).filter((i) => !i.lineId && Math.abs(daysBetween(i.date, l.date)) <= CAND_DAYS);
     const exact = items.filter((i) => Math.abs(i.amount - Number(l.amount)) < 0.005);
@@ -137,7 +141,7 @@ module.exports = function reconRoutes(pool) {
     res.json({ line: l, exact: sort(exact), others: sort(sameSign).slice(0, 50) });
   });
 
-  r.post('/recon/lines/:id/match', W, async (req, res) => {
+  r.post('/recon/lines/:id/match', RU, async (req, res) => {
     const l = await lineOf(req, req.params.id);
     const src = req.body.src === 'cash' ? 'cash' : 'payment';
     const id = reqNum(req.body.id, 'Transaksi');
@@ -154,14 +158,14 @@ module.exports = function reconRoutes(pool) {
     res.json({ ok: true, amountDifference: round2(Number(l.amount) - item.amount) });
   });
 
-  r.post('/recon/lines/:id/unmatch', W, async (req, res) => {
+  r.post('/recon/lines/:id/unmatch', RU, async (req, res) => {
     const l = await lineOf(req, req.params.id);
     await pool.query("UPDATE bank_lines SET status = 'unmatched', match_src = NULL, match_id = NULL, note = NULL WHERE id = ?", [l.id]);
     await log(pool, req.user, 'recon_unmatch', 'bank_line', Number(req.params.id), null);
     res.json({ ok: true });
   });
 
-  r.post('/recon/lines/:id/ignore', W, async (req, res) => {
+  r.post('/recon/lines/:id/ignore', RU, async (req, res) => {
     const note = optStr(req.body.note);
     if (!note) throw bad('Alasan wajib diisi');
     const l = await lineOf(req, req.params.id);
@@ -171,7 +175,7 @@ module.exports = function reconRoutes(pool) {
   });
 
   // Buat transaksi kas (biaya / pemasukan) langsung dari baris mutasi, lalu cocokkan.
-  r.post('/recon/lines/:id/create-cash', W, async (req, res) => {
+  r.post('/recon/lines/:id/create-cash', RU, async (req, res) => {
     const l = await lineOf(req, req.params.id);
     if (l.status === 'matched') throw bad('Baris ini sudah dicocokkan');
     const [[cat]] = await pool.query('SELECT * FROM cash_categories WHERE id = ?', [req.body.category_id]);
@@ -189,14 +193,14 @@ module.exports = function reconRoutes(pool) {
     res.json({ id });
   });
 
-  r.delete('/recon/batch', W, async (req, res) => {
+  r.delete('/recon/batch', RD, async (req, res) => {
     const a = await account(req, req.query.account_id);
     const [del] = await pool.query('DELETE FROM bank_lines WHERE account_id = ? AND batch = ?', [a.id, req.query.batch]);
     await log(pool, req.user, 'delete', 'bank_lines', a.id, { batch: req.query.batch, rows: del.affectedRows });
     res.json({ deleted: del.affectedRows });
   });
 
-  r.get('/recon/batches', W, async (req, res) => {
+  r.get('/recon/batches', RV, async (req, res) => {
     await account(req, req.query.account_id);
     const [rows] = await pool.query(`SELECT batch, COUNT(*) AS n, MIN(date) AS first, MAX(date) AS last, SUM(status = 'matched') AS matched
       FROM bank_lines WHERE account_id = ? GROUP BY batch ORDER BY MIN(id) DESC`, [req.query.account_id]);

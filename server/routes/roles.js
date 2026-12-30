@@ -2,16 +2,20 @@
 const express = require('express');
 const A = require('../auth');
 const RB = require('../rbac');
+const { CATALOG, ALL_PERMS_SET } = require('../perms');
 const { bad, log, tx, reqStr, HttpError } = require('../lib');
 
-const cleanPerms = (arr) => [...new Set((Array.isArray(arr) ? arr : []).filter((p) => A.ALL_PERMS.includes(p)))];
+const cleanPerms = (arr) => [...new Set((Array.isArray(arr) ? arr : []).filter((p) => ALL_PERMS_SET.has(p)))];
 
 module.exports = function roleRoutes(pool) {
   const r = express.Router();
-  const canRoles = A.requirePerm('roles');
+  const canRoleIns = A.requirePerm('peran.insert');
+  const canRoleUpd = A.requirePerm('peran.update');
+  const canRoleDel = A.requirePerm('peran.delete');
 
-  // Daftar peran + izinnya + jumlah pemakai. Dibuka untuk pemegang izin 'users' atau 'roles' (dipakai layar kelola user & peran).
-  r.get('/roles', (req, res, next) => (A.can(req.user, 'users') || A.can(req.user, 'roles') ? next() : res.status(403).json({ error: 'Anda tidak punya akses untuk aksi ini' })), async (req, res) => {
+  // Daftar peran + izinnya + jumlah pemakai + katalog izin granular (untuk matriks). Dibuka untuk pemegang
+  // izin lihat user ATAU lihat peran (dipakai layar kelola user & peran).
+  r.get('/roles', (req, res, next) => (A.can(req.user, 'user.view') || A.can(req.user, 'peran.view') ? next() : res.status(403).json({ error: 'Anda tidak punya akses untuk aksi ini' })), async (req, res) => {
     const [roles] = await pool.query('SELECT id, name FROM roles ORDER BY id');
     const [perms] = await pool.query('SELECT role_id, perm FROM role_permissions');
     // Jumlah pemakai = user dengan peran ini sebagai bawaan ATAU penugasan per-perusahaan (distinct).
@@ -19,12 +23,13 @@ module.exports = function roleRoutes(pool) {
       SELECT id AS uid, role_id FROM users WHERE role_id IS NOT NULL
       UNION ALL SELECT user_id AS uid, role_id FROM user_company_roles) t GROUP BY role_id`);
     const permsBy = new Map();
-    for (const p of perms) { if (!permsBy.has(p.role_id)) permsBy.set(p.role_id, []); permsBy.get(p.role_id).push(p.perm); }
+    // Hanya tampilkan izin granular yang dikenal katalog (abaikan sisa izin lama dari migrasi 013).
+    for (const p of perms) { if (!ALL_PERMS_SET.has(p.perm)) continue; if (!permsBy.has(p.role_id)) permsBy.set(p.role_id, []); permsBy.get(p.role_id).push(p.perm); }
     const cntBy = new Map(counts.map((c) => [c.role_id, c.n]));
-    res.json({ allPerms: A.ALL_PERMS, roles: roles.map((x) => ({ ...x, perms: permsBy.get(x.id) || [], users: cntBy.get(x.id) || 0 })) });
+    res.json({ allPerms: A.ALL_PERMS, catalog: CATALOG, roles: roles.map((x) => ({ ...x, perms: permsBy.get(x.id) || [], users: cntBy.get(x.id) || 0 })) });
   });
 
-  r.post('/roles', canRoles, async (req, res) => {
+  r.post('/roles', canRoleIns, async (req, res) => {
     const name = reqStr(req.body.name, 'Nama peran', 40);
     const perms = cleanPerms(req.body.perms);
     RB.assertCanGrant(req.user, perms); // (a)
@@ -37,7 +42,7 @@ module.exports = function roleRoutes(pool) {
     res.json({ id });
   });
 
-  r.put('/roles/:id', canRoles, async (req, res) => {
+  r.put('/roles/:id', canRoleUpd, async (req, res) => {
     const id = Number(req.params.id);
     const [[role]] = await pool.query('SELECT id, name FROM roles WHERE id = ?', [id]);
     if (!role) throw new HttpError(404, 'Peran tidak ditemukan');
@@ -60,7 +65,7 @@ module.exports = function roleRoutes(pool) {
     res.json({ ok: true });
   });
 
-  r.delete('/roles/:id', canRoles, async (req, res) => {
+  r.delete('/roles/:id', canRoleDel, async (req, res) => {
     const id = Number(req.params.id);
     if (id === req.user.role_id) throw bad('Anda tidak bisa menghapus peran Anda sendiri');
     const [[role]] = await pool.query('SELECT name FROM roles WHERE id = ?', [id]);
