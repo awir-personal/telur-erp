@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { get, post, setToken } from '../api';
+import { get, post, setToken, setTokenExpiry, scheduleAutoLogout } from '../api';
 import { ErrorBox, Field, PinInput, useAction } from '../components/ui';
 
 const LAST = 'telur_erp_last_name';
@@ -62,6 +62,8 @@ export function LoginPage({ onLogin }) {
       const r = await post('/auth/login', { name, pin });
       remember.set(name);
       setToken(r.token);
+      setTokenExpiry(r.expiresAt); // sesi berakhir 00:00 WIB
+      scheduleAutoLogout();
       onLogin();
     });
   };

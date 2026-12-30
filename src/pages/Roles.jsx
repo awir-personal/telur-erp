@@ -17,7 +17,8 @@ const PERM_LABEL = {
   roles: 'Kelola peran & izinnya (halaman ini)',
   settings: 'Pengaturan perusahaan & lihat log aktivitas',
   backup: 'Backup seluruh database',
-  approve: 'Setujui permintaan (edit invoice lunas, hapus-tagih di atas ambang)',
+  approve_manager: 'Setujui dokumen sebagai Manager (langkah 1 workflow)',
+  approve_ceo: 'Validasi & kunci dokumen sebagai CEO (langkah 2); boleh ubah dokumen terkunci & write-off besar',
 };
 
 export default function RolesPage() {

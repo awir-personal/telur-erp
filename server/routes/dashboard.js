@@ -37,10 +37,10 @@ module.exports = function dashboardRoutes(pool) {
     const [accs] = await pool.query('SELECT * FROM accounts WHERE active = 1 AND company_id = ? ORDER BY sort_order, id', [req.cid]);
     const moves = await movements(pool, req.cid, { to: today });
     const [[setting]] = await pool.query("SELECT v FROM settings WHERE k = 'last_backup_at'");
-    // Antrean persetujuan hanya relevan untuk pemegang izin 'approve'.
-    const [[pa]] = can(req.user, 'approve')
-      ? await pool.query("SELECT COUNT(*) AS n FROM pending_approvals WHERE company_id = ? AND status = 'pending'", [req.cid])
-      : [[{ n: 0 }]];
+    // Workflow (Fase B): dokumen menunggu langkah Manager (draft) / CEO (sudah disetujui Manager). Hanya untuk pemegang izinnya.
+    const allInv = sales.concat(buys);
+    const awaitingManager = can(req.user, 'approve_manager') ? allInv.filter((i) => i.wf_status === 'draft').length : 0;
+    const awaitingCeo = can(req.user, 'approve_ceo') ? allInv.filter((i) => i.wf_status === 'manager').length : 0;
 
     res.json({
       today,
@@ -68,7 +68,7 @@ module.exports = function dashboardRoutes(pool) {
       topOverdue: [...byParty.values()].sort((a, b) => b.amount - a.amount).slice(0, 5),
       // Keputusan #4: saldo kas hanya untuk pemegang izin 'cash' (master & finance).
       cash: can(req.user, 'cash') ? accs.map((a) => ({ id: a.id, name: a.name, type: a.type, ...balanceOf(a, moves, today) })) : [],
-      pendingApprovals: pa.n,
+      approvals: { manager: awaitingManager, ceo: awaitingCeo },
       lastBackupAt: setting?.v || null,
     });
   });

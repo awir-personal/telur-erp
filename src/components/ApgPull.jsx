@@ -22,11 +22,12 @@ export default function ApgPull({ onClose, onDone }) {
   return (
     <Modal title="Tarik pembelian dari APG" onClose={onClose} wide>
       <div className="space-y-3 text-sm">
-        <p className="text-slate-600">Invoice penjualan APG ke customer bertanda <b>Pembelian GTA</b> (Master → Customer di APG) disalin menjadi nota pembelian di sini dari supplier <b>APG / Farm</b> — No Inv, tanggal, barang, jumlah & harga sama. Pembayaran ke APG dicatat sendiri di Uang Keluar.</p>
+        <p className="text-slate-600">Invoice penjualan APG ke customer bertanda <b>Pembelian GTA</b> (Master → Customer di APG) disalin menjadi nota pembelian di sini dari supplier <b>APG / Farm</b> — No Inv, tanggal, barang, jumlah & harga sama. Pembayaran ke APG dicatat sendiri di Uang Keluar. Bila customer APG punya <b>Pemetaan APG→GTA</b> (Master), dibuat juga draft <b>penjualan GTA</b> ke customer tujuan — harga jual kosong, diisi manual.</p>
         <ErrorBox error={plan.error || a.error} />
         {result && (
           <div className="rounded border border-emerald-300 bg-emerald-50 p-2 text-emerald-800">
             {result.added.length} nota baru ditarik{result.applied.length ? `, ${result.applied.length} diperbarui` : ''} (supplier: {result.supplier}{result.supplierCreated ? ', dibuat otomatis — termin 90 hari' : ''}).
+            {result.soldDrafts?.length ? <div className="mt-1">+ {result.soldDrafts.length} draft <b>penjualan GTA</b> dibuat (harga jual masih kosong — isi manual lalu ajukan persetujuan): {result.soldDrafts.join(', ')}.</div> : null}
           </div>
         )}
         {!p ? <p className="text-slate-500">Memuat…</p> : (
@@ -38,7 +39,7 @@ export default function ApgPull({ onClose, onDone }) {
             </div>
             {p.fresh.length > 0 && (
               <Section title={`Baru — akan ditarik (${p.fresh.length})`}>
-                {p.fresh.map((x) => <Row key={x.id} left={`${x.number} · ${tgl(x.date)} · ${x.party_name}`} right={rp(x.total)} sub={x.lines.join('; ')} />)}
+                {p.fresh.map((x) => <Row key={x.id} left={`${x.number} · ${tgl(x.date)} · ${x.party_name}`} right={rp(x.total)} sub={(x.sellTo ? `→ + draft jual GTA ke ${x.sellTo}  ·  ` : '') + x.lines.join('; ')} />)}
               </Section>
             )}
             {p.changed.length > 0 && (

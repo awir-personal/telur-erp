@@ -16,7 +16,6 @@ export default function InvoiceForm({ kind: kindProp }) {
   const [h, setH] = useState({ number: '', date: today(), party_id: '', due_date: '', po_ref: '', notes: '' });
   const [dueTouched, setDueTouched] = useState(false);
   const [lines, setLines] = useState([emptyLine()]);
-  const [pendingMsg, setPendingMsg] = useState(null);
   const items = useLoad(() => get('/items'), []);
   const units = useLoad(() => get('/units'), []);
   const parties = useLoad(() => (kind ? get('/parties' + qs({ kind: isSale ? 'customer' : 'supplier' })) : Promise.resolve([])), [kind]);
@@ -66,7 +65,6 @@ export default function InvoiceForm({ kind: kindProp }) {
       const used = lines.filter((l) => l.item_id || l.qty !== '');
       const body = { ...h, kind, lines: used.map(({ key, hint, ...l }) => l) };
       const r = editing ? await put(`/invoices/${id}`, body) : await post('/invoices', body);
-      if (r.pending) { setPendingMsg(r.message || 'Perubahan menunggu persetujuan.'); return; } // invoice lunas → antre approval
       nav(`/invoice/${editing ? id : r.id}`, { replace: true });
     });
   };
@@ -74,11 +72,6 @@ export default function InvoiceForm({ kind: kindProp }) {
   return (
     <form onSubmit={save}>
       <PageTitle>{editing ? `Edit ${isSale ? 'Invoice' : 'Nota'} ${h.number}` : isSale ? 'Invoice Penjualan Baru' : 'Nota Pembelian Baru'}</PageTitle>
-      {pendingMsg && (
-        <div className="mb-3 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">
-          ⏳ {pendingMsg} <button type="button" className="ml-2 underline" onClick={() => nav(`/invoice/${id}`, { replace: true })}>Lihat invoice</button>
-        </div>
-      )}
       <div className="card mb-3 grid grid-cols-2 gap-2 md:grid-cols-6">
         <Field label={isSale ? 'No Invoice' : 'No Nota'}><input className="inp" placeholder="otomatis" value={h.number} onChange={(e) => setH({ ...h, number: e.target.value })} /></Field>
         <Field label="Tanggal"><input type="date" className="inp" value={h.date} onChange={(e) => setH({ ...h, date: e.target.value })} required /></Field>

@@ -20,7 +20,7 @@ const DEMO = [
   { name: 'Manager1', role: 'manager', pin: '273849' },
   { name: 'Adi Syah', role: 'master', pin: '162534', superadmin: true },
 ];
-const MANAGER_PERMS = ['invoice', 'master', 'note', 'view', 'approve'];
+const MANAGER_PERMS = ['view', 'note', 'approve_manager']; // Manager: lihat & SETUJUI (bukan buat/edit). CEO (approve_ceo) dipegang master/Adi.
 
 (async () => {
   const pool = await createPool(DB);

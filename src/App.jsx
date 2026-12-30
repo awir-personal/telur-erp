@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
-import { get, post, getToken, setToken, setUnauthorizedHandler, getCompany, setCompany, getActAs, setActAs } from './api';
+import { get, post, getToken, setToken, setUnauthorizedHandler, scheduleAutoLogout, getCompany, setCompany, getActAs, setActAs } from './api';
 import { AuthCtx } from './components/ui';
 import { ThemeToggle, formatVersion } from './lib/theme';
 import { LoginPage, ForcedChangePin } from './pages/Login';
@@ -37,8 +37,9 @@ export default function App() {
   useEffect(() => {
     setUnauthorizedHandler(() => { setToken(null); setMe(null); });
     loadMe();
+    scheduleAutoLogout(); // lanjutkan timer logout 00:00 WIB setelah refresh / buka ulang
   }, [loadMe]);
-  const logout = async () => { try { await post('/auth/logout'); } catch { /* tetap keluar */ } setActAs(null); setToken(null); setMe(null); };
+  const logout = async () => { try { await post('/auth/logout'); } catch { /* tetap keluar */ } setActAs(null); setToken(null); setMe(null); scheduleAutoLogout(); };
   // Fase A — switcher "Lihat sebagai" (khusus pembuat app / SUPERADMIN). Daftar user untuk diperankan.
   const [switchList, setSwitchList] = useState(null);
   useEffect(() => {
@@ -78,7 +79,7 @@ export default function App() {
     p.payment && ['/uang-keluar', 'Uang Keluar'],
     p.cash && ['/kas', 'Kas & Bank'],
     ['/laporan', 'Laporan'],
-    p.approve && ['/persetujuan', 'Persetujuan'],
+    (p.approve_manager || p.approve_ceo) && ['/persetujuan', 'Persetujuan'],
     p.master && ['/master', 'Master'],
     p.import && ['/import', 'Import'],
     p.users && ['/user', 'User'],

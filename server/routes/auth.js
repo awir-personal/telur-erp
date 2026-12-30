@@ -59,9 +59,9 @@ function publicRoutes(pool, { setupCode, loginDelayMs = 400, loginRateLimit = nu
       return res.status(401).json(fail);
     }
     await pool.query('UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?', [u.id]);
-    const token = await A.createSession(pool, u.id);
+    const { token, expiresAt } = await A.createSession(pool, u.id);
     await log(pool, u, 'login', 'user', u.id, null);
-    res.json({ token, user: { id: u.id, name: u.name, role: u.role, must_change_pin: u.must_change_pin } });
+    res.json({ token, expiresAt, user: { id: u.id, name: u.name, role: u.role, must_change_pin: u.must_change_pin } });
   });
 
   return r;

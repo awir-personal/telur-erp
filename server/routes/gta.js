@@ -6,6 +6,7 @@ const express = require('express');
 const { requirePerm } = require('../auth');
 const { addDays, round2 } = require('../calc');
 const { bad, log, skey, tx, loadInvoices } = require('../lib');
+const { nextNumber } = require('./invoices');
 
 const SOURCE = 1; // APG
 const SUPPLIER_NAME = 'APG / Farm'; // nama supplier di ESB GTA (file ESB Simple Purchase lama user)
@@ -71,13 +72,25 @@ async function apgSupplier(c, cid) {
 const linesOf = (invId, src) => src.lines.map((l, i) => [invId, l.item_id, l.unit_id, l.qty, l.price, null, l.note, i]);
 const noteOf = (s) => `Dari APG: penjualan ke ${s.party_name} No Inv ${s.number}`;
 
+// Fase C — Pemetaan customer APG → customer PENJUALAN GTA (per perusahaan GTA aktif). Map: apg_party_id → {gid, gname, term}.
+async function loadSaleMap(db, cid) {
+  const [rows] = await db.query(
+    `SELECT m.apg_party_id, g.id gid, g.name gname, g.term_days term
+       FROM gta_sale_mapping m JOIN parties g ON g.id = m.gta_party_id AND g.company_id = m.company_id
+      WHERE m.company_id = ?`, [cid]);
+  return new Map(rows.map((m) => [m.apg_party_id, m]));
+}
+// Baris penjualan GTA lanjutan: barang & jumlah sama; HARGA JUAL dikosongkan (diisi manual), harga beli = harga dari APG.
+const saleLinesOf = (invId, src) => src.lines.map((l, i) => [invId, l.item_id, l.unit_id, l.qty, 0, l.price, l.note, i]);
+
 module.exports = function gtaRoutes(pool) {
   const r = express.Router();
 
   r.get('/gta/apg-plan', async (req, res) => {
     const p = await buildPlan(pool, req.cid);
+    const map = await loadSaleMap(pool, req.cid);
     res.json({
-      fresh: p.fresh.map(brief), same: p.same,
+      fresh: p.fresh.map((s) => ({ ...brief(s), sellTo: map.get(s.party_id)?.gname || null })), same: p.same,
       changed: p.changed.map((x) => ({ copyId: x.copyId, number: x.copy.number, date: x.copy.date, party_name: x.source.party_name, beda: x.beda, paid: x.copy.paid })),
       orphan: p.orphan.map((o) => ({ ...brief(o), paid: o.paid })),
     });
@@ -90,7 +103,9 @@ module.exports = function gtaRoutes(pool) {
     const result = await tx(pool, async (c) => {
       const p = await buildPlan(c, req.cid);
       const { party, created } = await apgSupplier(c, req.cid);
+      const map = await loadSaleMap(c, req.cid);
       const added = [];
+      const soldDrafts = []; // Fase C: draft penjualan GTA lanjutan yang dibuat
       if (createNew) {
         for (const s of p.fresh) {
           const [ins] = await c.query('INSERT INTO invoices SET ?', [{
@@ -99,6 +114,21 @@ module.exports = function gtaRoutes(pool) {
           }]);
           await c.query('INSERT INTO invoice_lines (invoice_id, item_id, unit_id, qty, price, cost_price, note, sort) VALUES ?', [linesOf(ins.insertId, s)]);
           added.push(s.number);
+          // Penjualan GTA lanjutan (draft, harga manual) bila customer APG punya pemetaan & belum pernah dibuat.
+          const m = map.get(s.party_id);
+          if (m) {
+            const [[exists]] = await c.query("SELECT id FROM invoices WHERE company_id = ? AND kind = 'sale' AND source_invoice_id = ?", [req.cid, s.id]);
+            if (!exists) {
+              const saleNo = await nextNumber(c, req.cid, 'sale');
+              const [si] = await c.query('INSERT INTO invoices SET ?', [{
+                company_id: req.cid, kind: 'sale', number: saleNo, date: s.date, party_id: m.gid, due_date: addDays(s.date, m.term || 0),
+                po_ref: s.po_ref, notes: `Jual lanjutan dari APG: ${s.party_name} No Inv ${s.number} → ${m.gname}`,
+                source_invoice_id: s.id, created_by: req.user.id, updated_by: req.user.id,
+              }]);
+              await c.query('INSERT INTO invoice_lines (invoice_id, item_id, unit_id, qty, price, cost_price, note, sort) VALUES ?', [saleLinesOf(si.insertId, s)]);
+              soldDrafts.push(`${saleNo} → ${m.gname}`);
+            }
+          }
         }
       }
       const applied = [];
@@ -110,10 +140,56 @@ module.exports = function gtaRoutes(pool) {
         await c.query('INSERT INTO invoice_lines (invoice_id, item_id, unit_id, qty, price, cost_price, note, sort) VALUES ?', [linesOf(x.copyId, x.source)]);
         applied.push({ number: x.source.number, beda: x.beda });
       }
-      return { added, applied, supplier: party.name, supplierCreated: created };
+      return { added, applied, soldDrafts, supplier: party.name, supplierCreated: created };
     });
-    await log(pool, req.user, 'pull_apg', 'invoice_purchase', null, { added: result.added.length, applied: result.applied, supplierCreated: result.supplierCreated });
+    await log(pool, req.user, 'pull_apg', 'invoice_purchase', null, { added: result.added.length, applied: result.applied, soldDrafts: result.soldDrafts.length, supplierCreated: result.supplierCreated });
     res.json(result);
+  });
+
+  // ===== Fase C: Master Pemetaan APG → customer penjualan GTA =====
+  r.get('/gta/sale-mapping', async (req, res) => {
+    if (req.cid === SOURCE) return res.json({ inApg: true, mappings: [], apgCustomers: [], gtaCustomers: [] });
+    const [mappings] = await pool.query(
+      `SELECT m.id, m.apg_party_id, a.name apg_name, m.gta_party_id, g.name gta_name
+         FROM gta_sale_mapping m
+         JOIN parties a ON a.id = m.apg_party_id
+         JOIN parties g ON g.id = m.gta_party_id
+        WHERE m.company_id = ? ORDER BY a.name`, [req.cid]);
+    const [apgCustomers] = await pool.query(
+      "SELECT id, name, gta_purchase FROM parties WHERE company_id = ? AND kind = 'customer' ORDER BY gta_purchase DESC, name", [SOURCE]);
+    const [gtaCustomers] = await pool.query(
+      "SELECT id, name FROM parties WHERE company_id = ? AND kind = 'customer' ORDER BY name", [req.cid]);
+    res.json({ inApg: false, mappings, apgCustomers, gtaCustomers });
+  });
+
+  // body: { apg_party_id, gta_party_id? , gta_party_name? } — pilih customer GTA yang ada, atau buat baru dari nama.
+  r.post('/gta/sale-mapping', requirePerm('master'), async (req, res) => {
+    if (req.cid === SOURCE) throw bad('Pemetaan hanya diatur dari perusahaan GTA (pilih GTA di header)');
+    const apgId = Number(req.body.apg_party_id);
+    const [[apg]] = await pool.query("SELECT id FROM parties WHERE id = ? AND company_id = ? AND kind = 'customer'", [apgId, SOURCE]);
+    if (!apg) throw bad('Customer APG tidak ditemukan');
+    const result = await tx(pool, async (c) => {
+      let gid = Number(req.body.gta_party_id) || 0;
+      if (!gid) {
+        const name = String(req.body.gta_party_name || '').trim();
+        if (!name) throw bad('Pilih customer GTA tujuan atau isi nama customer baru');
+        const [[ex]] = await c.query("SELECT id FROM parties WHERE company_id = ? AND kind = 'customer' AND name = ?", [req.cid, name]);
+        if (ex) gid = ex.id;
+        else { const [ins] = await c.query("INSERT INTO parties (company_id, kind, name, term_days) VALUES (?, 'customer', ?, 0)", [req.cid, name]); gid = ins.insertId; }
+      } else {
+        const [[g]] = await c.query("SELECT id FROM parties WHERE id = ? AND company_id = ? AND kind = 'customer'", [gid, req.cid]);
+        if (!g) throw bad('Customer GTA tidak ditemukan');
+      }
+      await c.query('INSERT INTO gta_sale_mapping (company_id, apg_party_id, gta_party_id) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE gta_party_id = VALUES(gta_party_id)', [req.cid, apgId, gid]);
+      return { gid };
+    });
+    await log(pool, req.user, 'map_apg_gta', 'party', apgId, { gta_party_id: result.gid });
+    res.json({ ok: true });
+  });
+
+  r.delete('/gta/sale-mapping/:id', requirePerm('master'), async (req, res) => {
+    await pool.query('DELETE FROM gta_sale_mapping WHERE id = ? AND company_id = ?', [Number(req.params.id), req.cid]);
+    res.json({ ok: true });
   });
 
   return r;

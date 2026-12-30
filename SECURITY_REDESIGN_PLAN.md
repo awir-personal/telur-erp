@@ -1,6 +1,6 @@
 # Rencana Perbaikan Keamanan + RBAC + Antrean Persetujuan
 
-Status: **Lapis 1, 2, 3 (v5.0.0) + Fase A peran per‑perusahaan & switcher (v5.1.0) SELESAI & TERVERIFIKASI (lokal) di branch `security-rbac-approval`** — belum di‑push (app live, deploy = push ke main; menunggu review user). Berikutnya: Fase B (workflow approval dokumen Penjualan) & Fase C (Master Mapping + auto‑flow APG→GTA).
+Status: **Lapis 1, 2, 3 (v5.0.0) + Fase A (v5.1.0) + Fase B workflow dokumen + auto‑logout 00:00 WIB + Fase C pemetaan/auto‑flow APG→GTA (v5.2.0) SELESAI & TERVERIFIKASI (lokal) di branch `security-rbac-approval`** — belum di‑push (app live, deploy = push ke main; menunggu review user). Catatan penting Fase B/C sebagaimana DIBANGUN (menyesuaikan/menggantikan keputusan di bawah): (a) workflow berlaku untuk **Penjualan DAN Pembelian**; (b) langkah **CEO = validasi final, LEPAS dari pembayaran** (keputusan final user 2026‑12‑30, membatalkan "validasi uang masuk"); (c) izin `approve` **dipecah** → `approve_manager` + `approve_ceo`; (d) **antrean `pending_approvals` (Lapis 3) DILEBUR** ke workflow — write‑off > Rp100rb kini butuh `approve_ceo`, `approvalsLib.js`/`applyWriteoff` dihapus; (e) **auto‑logout**: sesi berakhir 00:00 WIB (ganti TTL 12 jam). Uji: `npm test` 44/44, `scratchpad/sec` s8 17/17 + s9 16/16 + s10 11/11, build hijau.
 Dasar: hasil security assessment 2026‑12‑29 + keputusan user. Satu paket besar, deploy menyusul persetujuan user.
 
 ## Keputusan user (acuan, jangan ditanya ulang)

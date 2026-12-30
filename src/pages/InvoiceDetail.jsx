@@ -15,10 +15,9 @@ export default function InvoiceDetail() {
   const [adjModal, setAdjModal] = useState(false);
   const [diffNote, setDiffNote] = useState(null);
   const [dupNote, setDupNote] = useState(null);
-  const [msg, setMsg] = useState(null);
   const a = useAction();
   const confirm = useConfirm();
-  const WRITEOFF_LIMIT = 100000; // di atas ini, pembulatan butuh persetujuan (keputusan #2)
+  const WRITEOFF_LIMIT = 100000; // di atas ini, write-off butuh izin approve_ceo (lebur dari keputusan #2)
 
   if (inv.error) return <ErrorBox error={inv.error} />;
   if (!inv.data) return <p className="text-sm text-slate-500">Memuat…</p>;
@@ -28,15 +27,18 @@ export default function InvoiceDetail() {
   const note = diffNote ?? d.diff_note ?? '';
   const dNote = dupNote ?? d.dup_note ?? '';
   const saveDupNote = () => a.run(async () => { await put(`/invoices/${id}/dup-note`, { dup_note: dNote }); setDupNote(null); reload(); });
+  // Hak sesuai status workflow: dokumen terkunci (divalidasi CEO) hanya bisa diubah pemegang approve_ceo.
+  const canEditHead = d.wf_locked ? perms.approve_ceo : perms.invoice;
+  const canAdjust = perms.adjust && (!d.wf_locked || perms.approve_ceo);
+  const wfAct = (url, q) => a.run(async () => { if (q && !await confirm(q)) return; await post(`/invoices/${id}/${url}`, {}); reload(); });
 
   const roundIt = () => a.run(async () => {
     const big = Math.abs(d.outstanding) > WRITEOFF_LIMIT;
     const q = big
-      ? `Ajukan pembulatan sisa ${rp(d.outstanding)}? Karena di atas Rp ${rp(WRITEOFF_LIMIT)}, perubahan baru berlaku setelah disetujui.`
+      ? `Write-off sisa ${rp(d.outstanding)}? Nilai di atas Rp ${rp(WRITEOFF_LIMIT)} — butuh izin CEO (approve_ceo).`
       : `Bulatkan sisa ${rp(d.outstanding)} jadi 0? Akan dicatat sebagai penyesuaian "Pembulatan".`;
-    if (!await confirm(q, { danger: false, confirmLabel: big ? 'Ajukan' : 'Bulatkan' })) return;
-    const r = await post(`/invoices/${id}/round`, { date: today() });
-    if (r.pending) setMsg(r.message);
+    if (!await confirm(q, { danger: false, confirmLabel: big ? 'Write-off' : 'Bulatkan' })) return;
+    await post(`/invoices/${id}/round`, { date: today() });
     reload();
   });
   const saveDiffNote = () => a.run(async () => { await put(`/invoices/${id}/diff-note`, { diff_note: note }); setDiffNote(null); reload(); });
@@ -60,12 +62,12 @@ export default function InvoiceDetail() {
       <PageTitle right={<>
         {perms.payment && d.outstanding > 0 && <button className="btn-primary" onClick={() => setPayModal({})}>+ Catat {isSale ? 'uang masuk' : 'uang keluar'}</button>}
         <Link className="btn-ghost" to={`/invoice/${id}/cetak`}>🖨 Cetak / PDF</Link>
-        {perms.invoice && <Link className="btn-ghost" to={`/invoice/${id}/edit`}>Edit</Link>}
-        {perms.invoice && d.paid === 0 && <button className="btn-ghost text-red-600" onClick={removeInvoice}>Hapus</button>}
+        {canEditHead && <Link className="btn-ghost" to={`/invoice/${id}/edit`}>Edit</Link>}
+        {canEditHead && d.paid === 0 && <button className="btn-ghost text-red-600" onClick={removeInvoice}>Hapus</button>}
       </>}>
         {isSale ? 'Invoice' : 'Nota beli'} {d.number} <StatusBadge status={d.status} />
       </PageTitle>
-      {msg && <div className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">⏳ {msg} <button className="ml-2 underline" onClick={() => setMsg(null)}>tutup</button></div>}
+      <WorkflowPanel d={d} perms={perms} busy={a.busy} wfAct={wfAct} />
       <ErrorBox error={a.error} />
 
       <div className="grid gap-3 md:grid-cols-3">
@@ -123,7 +125,7 @@ export default function InvoiceDetail() {
       {d.outstanding !== 0 && d.paid > 0 && (
         <div className="card flex flex-wrap items-center justify-between gap-2 border-2 border-amber-300 bg-amber-50 text-sm">
           <span>{d.outstanding > 0 ? `Masih kurang bayar ${rp(d.outstanding)}.` : `Lebih bayar ${rp(-d.outstanding)}.`} Tambah pembayaran, catat retur/diskon, atau bulatkan.</span>
-          {perms.adjust && <button className="btn-primary" onClick={roundIt} disabled={a.busy}>Bulatkan selisih {rp(d.outstanding)}</button>}
+          {canAdjust && <button className="btn-primary" onClick={roundIt} disabled={a.busy}>Bulatkan selisih {rp(d.outstanding)}</button>}
         </div>
       )}
 
@@ -171,7 +173,7 @@ export default function InvoiceDetail() {
         <div className="card overflow-x-auto">
           <div className="mb-2 flex items-center justify-between">
             <h3 className="font-semibold">Penyesuaian ({d.adjustments.length})</h3>
-            {perms.adjust && <button className="btn-ghost py-1 text-xs" onClick={() => setAdjModal(true)}>+ Retur / susut / diskon</button>}
+            {canAdjust && <button className="btn-ghost py-1 text-xs" onClick={() => setAdjModal(true)}>+ Retur / susut / diskon</button>}
           </div>
           {!d.adjustments.length ? <p className="text-sm text-slate-500">Tidak ada.</p> : (
             <table className="w-full text-sm">
@@ -181,7 +183,7 @@ export default function InvoiceDetail() {
                   <tr key={x.id} className="border-t">
                     <td className="p-1">{tgl(x.date)}</td><td className="p-1">{ADJ[x.type]}</td><td className="p-1 text-right">{x.qty == null ? '' : qty(x.qty)}</td>
                     <td className="p-1 text-right">{rp(x.amount)}</td><td className="p-1 text-xs">{x.note} <span className="text-slate-400">— {x.created_by_name}</span></td>
-                    <td className="p-1">{perms.adjust && <button className="text-xs text-red-600 underline" onClick={() => removeAdj(x)}>hapus</button>}</td>
+                    <td className="p-1">{canAdjust && <button className="text-xs text-red-600 underline" onClick={() => removeAdj(x)}>hapus</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -199,6 +201,37 @@ export default function InvoiceDetail() {
 
 function Row({ k, v, b, cls = '' }) {
   return <div className="flex justify-between border-b border-dashed py-1 last:border-0"><span className="text-slate-600">{k}</span><span className={`${b ? 'font-bold' : ''} ${cls}`}>{v}</span></div>;
+}
+
+// Panel alur persetujuan dokumen: Draft → Manager → CEO (terkunci). Tombol muncul sesuai izin & status.
+function WorkflowPanel({ d, perms, busy, wfAct }) {
+  const st = d.wf_status; // 'draft' | 'manager' | 'ceo'
+  const tone = st === 'ceo' ? 'border-green-300 bg-green-50' : st === 'manager' ? 'border-sky-300 bg-sky-50' : 'border-slate-200 bg-slate-50';
+  const label = st === 'ceo' ? '🔒 Divalidasi CEO (terkunci)' : st === 'manager' ? '✔ Disetujui Manager — menunggu CEO' : '📝 Draft — menunggu persetujuan Manager';
+  return (
+    <div className={`card border-2 ${tone} text-sm`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="font-semibold">{label}</div>
+          <div className="mt-0.5 text-xs text-slate-600">
+            {d.wf_mgr ? `Manager: ${d.wf_mgr.name} · ${tgl(d.wf_mgr.at)}` : 'Manager: —'}
+            {'  ·  '}
+            {d.wf_ceo ? `CEO: ${d.wf_ceo.name} · ${tgl(d.wf_ceo.at)}` : 'CEO: —'}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {perms.approve_manager && st === 'draft' &&
+            <button className="btn-primary" disabled={busy} onClick={() => wfAct('approve-manager')}>✔ Setujui (Manager)</button>}
+          {perms.approve_manager && st === 'manager' &&
+            <button className="btn-ghost" disabled={busy} onClick={() => wfAct('unapprove-manager', 'Batalkan persetujuan Manager? Dokumen kembali ke draft.')}>Batalkan (Manager)</button>}
+          {perms.approve_ceo && st === 'manager' &&
+            <button className="btn-primary" disabled={busy} onClick={() => wfAct('approve-ceo', 'Validasi & KUNCI dokumen? Setelah ini hanya CEO yang bisa mengubah.')}>🔒 Validasi & Kunci (CEO)</button>}
+          {perms.approve_ceo && st === 'ceo' &&
+            <button className="btn-ghost" disabled={busy} onClick={() => wfAct('unapprove-ceo', 'Buka kunci dokumen? Kembali ke tahap Manager.')}>Buka kunci (CEO)</button>}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function AdjustmentForm({ inv, onClose, onSaved }) {

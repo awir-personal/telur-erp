@@ -1,13 +1,27 @@
 // Satu pintu ke backend. Token disimpan di localStorage (dibungkus try/catch: mode privat bisa menolak).
 const KEY = 'telur_erp_token';
+const EKEY = 'telur_erp_token_exp'; // kapan sesi berakhir (epoch ms UTC) — untuk auto-logout 00:00 WIB
 const store = {
   get: () => { try { return localStorage.getItem(KEY); } catch { return null; } },
-  set: (v) => { try { v ? localStorage.setItem(KEY, v) : localStorage.removeItem(KEY); } catch { /* abaikan */ } },
+  set: (v) => { try { if (v) { localStorage.setItem(KEY, v); } else { localStorage.removeItem(KEY); localStorage.removeItem(EKEY); } } catch { /* abaikan */ } },
 };
 let onUnauthorized = () => {};
 export const setUnauthorizedHandler = (fn) => { onUnauthorized = fn; };
 export const getToken = store.get;
 export const setToken = store.set;
+
+// Auto-logout saat sesi berakhir (00:00 WIB). Server tetap otoritas (401), ini hanya menendang layar tepat waktu.
+export const getTokenExpiry = () => { try { const v = localStorage.getItem(EKEY); return v ? Number(v) : null; } catch { return null; } };
+export const setTokenExpiry = (ms) => { try { ms ? localStorage.setItem(EKEY, String(ms)) : localStorage.removeItem(EKEY); } catch { /* abaikan */ } };
+let logoutTimer = null;
+export function scheduleAutoLogout() {
+  if (logoutTimer) { clearTimeout(logoutTimer); logoutTimer = null; }
+  const exp = getTokenExpiry();
+  if (!exp || !store.get()) return;
+  const ms = exp - Date.now();
+  if (ms <= 0) { onUnauthorized(); return; } // sudah lewat tengah malam → langsung keluar
+  logoutTimer = setTimeout(() => { onUnauthorized(); }, Math.min(ms, 2 ** 31 - 1));
+}
 
 // v4.0 Perusahaan aktif (APG / GTA) dikirim di setiap request. Kosong = server memakai APG.
 const CKEY = 'telur_erp_company';

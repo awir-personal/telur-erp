@@ -1,21 +1,27 @@
 import React, { useEffect, useState } from 'react';
-import { get, post, put, qs } from '../api';
+import { get, post, put, del, qs } from '../api';
 import { ErrorBox, Field, Modal, NumInput, PageTitle, useAction, useAuth, useLoad } from '../components/ui';
+import { useConfirm } from '../lib/confirm';
 import { qty } from '../format';
 
 const TABS = [['customer', 'Customer'], ['supplier', 'Supplier'], ['items', 'Barang'], ['units', 'Satuan']];
 
 export default function MastersPage() {
+  const { company } = useAuth();
+  const showMap = company && company.code !== 'APG'; // Pemetaan APG→GTA hanya relevan di perusahaan GTA
+  const tabs = [...TABS, ...(showMap ? [['mapping', 'Pemetaan APG→GTA']] : [])];
   const [tab, setTab] = useState('customer');
+  const cur = tabs.some(([k]) => k === tab) ? tab : 'customer';
   return (
     <div>
       <PageTitle>Master Data</PageTitle>
       <div className="mb-3 flex gap-1 overflow-x-auto border-b">
-        {TABS.map(([k, v]) => <button key={k} className={`px-3 py-1.5 text-sm ${tab === k ? 'border-b-2 border-brand-600 font-semibold' : 'text-slate-600'}`} onClick={() => setTab(k)}>{v}</button>)}
+        {tabs.map(([k, v]) => <button key={k} className={`whitespace-nowrap px-3 py-1.5 text-sm ${cur === k ? 'border-b-2 border-brand-600 font-semibold' : 'text-slate-600'}`} onClick={() => setTab(k)}>{v}</button>)}
       </div>
-      {(tab === 'customer' || tab === 'supplier') && <Parties key={tab} kind={tab} />}
-      {tab === 'items' && <Items />}
-      {tab === 'units' && <Units />}
+      {(cur === 'customer' || cur === 'supplier') && <Parties key={cur} kind={cur} />}
+      {cur === 'items' && <Items />}
+      {cur === 'units' && <Units />}
+      {cur === 'mapping' && <SaleMapping />}
     </div>
   );
 }
@@ -115,6 +121,76 @@ function PartyForm({ p, onClose, onSaved }) {
         <div className="flex gap-2"><button className="btn-primary" disabled={a.busy}>Simpan</button><button type="button" className="btn-ghost" onClick={onClose}>Batal</button></div>
       </form>
     </Modal>
+  );
+}
+
+// Fase C — Pemetaan customer APG → customer PENJUALAN GTA. Dipakai saat "Tarik dari APG" untuk membuat draft penjualan GTA.
+function SaleMapping() {
+  const { perms } = useAuth();
+  const q = useLoad(() => get('/gta/sale-mapping'), []);
+  const a = useAction();
+  const confirm = useConfirm();
+  const [add, setAdd] = useState(null); // { apg_party_id, mode:'pick'|'new', gta_party_id, gtaName }
+  const d = q.data;
+  const save = (e) => {
+    e.preventDefault();
+    a.run(async () => {
+      const body = { apg_party_id: Number(add.apg_party_id) };
+      if (add.mode === 'new') body.gta_party_name = add.gtaName;
+      else body.gta_party_id = Number(add.gta_party_id);
+      await post('/gta/sale-mapping', body);
+      setAdd(null); q.reload();
+    });
+  };
+  const remove = (m) => a.run(async () => {
+    if (!await confirm(`Hapus pemetaan ${m.apg_name} → ${m.gta_name}?`, { confirmLabel: 'Hapus' })) return;
+    await del(`/gta/sale-mapping/${m.id}`); q.reload();
+  });
+  return (
+    <div>
+      <p className="mb-3 rounded bg-sky-50 p-2 text-xs text-sky-800">Saat <b>Tarik dari APG</b>, selain nota pembelian GTA dari APG / Farm, tiap penjualan APG ke customer di kiri juga dibuatkan <b>draft penjualan GTA</b> ke customer di kanan (barang & jumlah sama, <b>harga jual kosong</b> → isi manual, lalu lewat alur persetujuan). Satu customer APG → satu customer GTA.</p>
+      <ErrorBox error={a.error || q.error} />
+      {perms.master && <button className="btn-primary mb-2" onClick={() => setAdd({ apg_party_id: '', mode: 'pick', gta_party_id: '', gtaName: '' })}>+ Pemetaan</button>}
+      <div className="overflow-x-auto rounded border border-slate-300 bg-white">
+        <table className="sheet w-full border-collapse">
+          <thead><tr><th>Customer APG (jual ke)</th><th></th><th>Customer penjualan GTA</th>{perms.master && <th>Aksi</th>}</tr></thead>
+          <tbody>
+            {!(d?.mappings?.length) && <tr><td colSpan={perms.master ? 4 : 3} className="p-3 text-center text-slate-500">Belum ada pemetaan.</td></tr>}
+            {(d?.mappings || []).map((m) => (
+              <tr key={m.id}>
+                <td className="font-medium">{m.apg_name}</td>
+                <td className="text-center text-slate-400">→</td>
+                <td className="font-medium">{m.gta_name}</td>
+                {perms.master && <td><button className="text-red-600 underline" onClick={() => remove(m)} disabled={a.busy}>hapus</button></td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {add && (
+        <Modal title="Tambah pemetaan APG→GTA" onClose={() => setAdd(null)}>
+          <form onSubmit={save} className="space-y-3">
+            <Field label="Customer APG (yang dijual APG)">
+              <select className="inp" value={add.apg_party_id} onChange={(e) => setAdd({ ...add, apg_party_id: e.target.value })} required>
+                <option value="">— pilih customer APG —</option>
+                {(d?.apgCustomers || []).map((c) => <option key={c.id} value={c.id}>{c.name}{c.gta_purchase ? ' (Pembelian GTA)' : ''}</option>)}
+              </select>
+            </Field>
+            <Field label="Customer penjualan GTA (tujuan)">
+              <div className="mb-1 flex gap-3 text-sm">
+                <label className="flex items-center gap-1"><input type="radio" checked={add.mode === 'pick'} onChange={() => setAdd({ ...add, mode: 'pick' })} /> Pilih yang ada</label>
+                <label className="flex items-center gap-1"><input type="radio" checked={add.mode === 'new'} onChange={() => setAdd({ ...add, mode: 'new' })} /> Buat baru</label>
+              </div>
+              {add.mode === 'pick'
+                ? <select className="inp" value={add.gta_party_id} onChange={(e) => setAdd({ ...add, gta_party_id: e.target.value })} required><option value="">— pilih customer GTA —</option>{(d?.gtaCustomers || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+                : <input className="inp" value={add.gtaName} onChange={(e) => setAdd({ ...add, gtaName: e.target.value })} placeholder="mis. PT Agrinesia Raya" required />}
+            </Field>
+            <ErrorBox error={a.error} />
+            <div className="flex gap-2"><button className="btn-primary" disabled={a.busy}>Simpan</button><button type="button" className="btn-ghost" onClick={() => setAdd(null)}>Batal</button></div>
+          </form>
+        </Modal>
+      )}
+    </div>
   );
 }
 

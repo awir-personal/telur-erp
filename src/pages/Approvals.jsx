@@ -1,59 +1,60 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Link } from 'react-router-dom';
 import { get, post } from '../api';
-import { ErrorBox, Field, Modal, PageTitle, useAction, useAuth, useLoad } from '../components/ui';
-import { waktu } from '../format';
+import { ErrorBox, PageTitle, useAuth, useLoad, useAction } from '../components/ui';
+import { rp, tgl } from '../format';
 
-const TYPE = { invoice_edit: 'Edit invoice lunas', writeoff: 'Write-off / pembulatan' };
-const TABS = [['pending', 'Menunggu'], ['approved', 'Disetujui'], ['rejected', 'Ditolak']];
+const KIND = { sale: 'Penjualan', purchase: 'Pembelian' };
+
+function Queue({ title, hint, rows, actionLabel, onAct, busy }) {
+  return (
+    <div className="card">
+      <h3 className="font-semibold">{title} <span className="text-sm font-normal text-slate-500">· {rows.length}</span></h3>
+      <p className="mb-2 text-xs text-slate-500">{hint}</p>
+      {!rows.length ? <p className="text-sm text-slate-500">Tidak ada.</p> : (
+        <div className="overflow-x-auto">
+          <table className="sheet w-full border-collapse">
+            <thead><tr><th>Dokumen</th><th>Pihak</th><th>Tgl</th><th className="text-right">Total</th><th>Aksi</th></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td><span className="text-xs text-slate-500">{KIND[r.kind] || r.kind}</span> <Link className="text-sky-700 underline" to={`/invoice/${r.id}`}>{r.number}</Link></td>
+                  <td>{r.party_name}</td>
+                  <td className="whitespace-nowrap text-xs">{tgl(r.date)}</td>
+                  <td className="text-right">{rp(r.total)}</td>
+                  <td><button className="btn-primary whitespace-nowrap px-2 py-1 text-xs" disabled={busy} onClick={() => onAct(r)}>{actionLabel}</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function ApprovalsPage() {
   const { perms } = useAuth();
-  const [tab, setTab] = useState('pending');
-  const q = useLoad(() => get(`/approvals?status=${tab}`), [tab]);
-  const [reject, setReject] = useState(null); // {id} + note
+  const q = useLoad(() => get('/approvals'), []);
   const a = useAction();
 
-  if (!perms.approve) return <ErrorBox error={{ message: 'Anda tidak punya akses ke persetujuan' }} />;
+  if (!perms.approve_manager && !perms.approve_ceo) return <ErrorBox error={{ message: 'Anda tidak punya akses ke persetujuan' }} />;
 
-  const approve = (row) => a.run(async () => { await post(`/approvals/${row.id}/approve`, {}); q.reload(); });
-  const doReject = (e) => { e.preventDefault(); a.run(async () => { await post(`/approvals/${reject.id}/reject`, { note: reject.note }); setReject(null); q.reload(); }); };
+  const act = (url) => (r) => a.run(async () => { await post(`/invoices/${r.id}/${url}`, {}); q.reload(); });
+  const x = q.data || {};
 
   return (
-    <div>
+    <div className="space-y-3">
       <PageTitle>Persetujuan</PageTitle>
-      <p className="mb-3 rounded bg-sky-50 p-2 text-xs text-sky-800">Permintaan yang butuh persetujuan: <b>edit invoice yang sudah dibayar</b> (total baru tak boleh kurang dari yang sudah dibayar) dan <b>write-off/pembulatan di atas Rp 100.000</b>. Setelah disetujui, perubahan langsung diterapkan dan dicatat atas nama pengaju.</p>
-      <div className="no-print mb-3 flex gap-1 border-b border-slate-200">
-        {TABS.map(([k, v]) => <button key={k} className={`px-3 py-1.5 text-sm ${tab === k ? 'border-b-2 border-brand-600 font-semibold' : 'text-slate-600'}`} onClick={() => setTab(k)}>{v}</button>)}
-      </div>
+      <p className="rounded bg-sky-50 p-2 text-xs text-sky-800">Alur dokumen: <b>Admin buat → Manager setujui → CEO validasi (kunci)</b>. Setelah dikunci CEO, hanya CEO yang bisa mengubah. Setiap perubahan oleh Admin membatalkan persetujuan di atasnya (harus di-ACC ulang).</p>
       <ErrorBox error={a.error || q.error} />
-      {q.data && !q.data.length && <p className="text-sm text-slate-500">Tidak ada permintaan.</p>}
-      <div className="space-y-2">
-        {(q.data || []).map((row) => (
-          <div key={row.id} className="card flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{TYPE[row.type] || row.type}</div>
-              <div className="font-medium">{row.summary} · <Link className="text-sky-700 underline" to={`/invoice/${row.target_id}`}>lihat invoice</Link></div>
-              <div className="text-xs text-slate-500">Diajukan oleh {row.requested_by_name} · {waktu(row.created_at)}
-                {row.status !== 'pending' && ` · ${row.status === 'approved' ? 'Disetujui' : 'Ditolak'} oleh ${row.decided_by_name}${row.note ? ` — ${row.note}` : ''}`}</div>
-            </div>
-            {row.status === 'pending' && (
-              <div className="flex gap-2">
-                <button className="btn-primary" disabled={a.busy} onClick={() => approve(row)}>Setujui</button>
-                <button className="btn-ghost text-red-600" disabled={a.busy} onClick={() => setReject({ id: row.id, note: '' })}>Tolak</button>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-      {reject && (
-        <Modal title="Tolak permintaan" onClose={() => setReject(null)}>
-          <form onSubmit={doReject} className="space-y-3">
-            <Field label="Alasan penolakan (wajib)"><input className="inp" value={reject.note} onChange={(e) => setReject({ ...reject, note: e.target.value })} required /></Field>
-            <ErrorBox error={a.error} />
-            <button className="btn-primary" disabled={a.busy}>Tolak permintaan</button>
-          </form>
-        </Modal>
+      {x.canManager && (
+        <Queue title="Menunggu persetujuan Manager" hint="Dokumen draft (baru / baru diubah). Centang untuk menyetujui langkah Manager."
+          rows={x.manager || []} actionLabel="✔ Setujui (Manager)" onAct={act('approve-manager')} busy={a.busy} />
+      )}
+      {x.canCeo && (
+        <Queue title="Menunggu validasi CEO" hint="Sudah disetujui Manager. Validasi untuk mengunci dokumen (hanya CEO yang bisa mengubah setelahnya)."
+          rows={x.ceo || []} actionLabel="🔒 Validasi & Kunci (CEO)" onAct={act('approve-ceo')} busy={a.busy} />
       )}
     </div>
   );

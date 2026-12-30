@@ -388,6 +388,33 @@ const MIGRATIONS = [
     `INSERT IGNORE INTO user_company_roles (user_id, company_id, role_id)
        SELECT u.id, c.id, u.role_id FROM users u CROSS JOIN companies c WHERE u.role_id IS NOT NULL`,
   ]],
+  // Fase B — Workflow persetujuan dokumen (Penjualan & Pembelian): Admin buat → Manager setujui → CEO validasi (kunci).
+  // Antrean 2-aksi lama (pending_approvals) DILEBUR ke sini: izin 'approve' dipecah jadi 'approve_manager' & 'approve_ceo'.
+  ['011_doc_workflow', [
+    addColumn('invoices', 'wf_mgr_by', 'INT NULL'),
+    addColumn('invoices', 'wf_mgr_name', 'VARCHAR(60) NULL'),
+    addColumn('invoices', 'wf_mgr_at', 'DATETIME NULL'),
+    addColumn('invoices', 'wf_ceo_by', 'INT NULL'),
+    addColumn('invoices', 'wf_ceo_name', 'VARCHAR(60) NULL'),
+    addColumn('invoices', 'wf_ceo_at', 'DATETIME NULL'),
+    addIndex('invoices', 'ix_inv_wf', '(company_id, kind, wf_mgr_at, wf_ceo_at)'),
+    // Pecah izin 'approve' lama jadi dua langkah. master (role 1) memegang keduanya.
+    `DELETE FROM role_permissions WHERE perm = 'approve'`,
+    `INSERT IGNORE INTO role_permissions (role_id, perm) VALUES (1,'approve_manager'),(1,'approve_ceo')`,
+  ]],
+  // Fase C — Pemetaan APG→GTA: customer APG (mis. "Angel") → customer PENJUALAN GTA (mis. "PT Agrinesia Raya").
+  // Saat "Tarik dari APG", selain nota pembelian GTA dari APG/Farm, dibuat juga draft PENJUALAN GTA ke customer
+  // hasil pemetaan ini (harga diisi manual). company_id = perusahaan GTA yang menjual. 1 customer APG → 1 customer GTA.
+  ['012_gta_sale_mapping', [
+    `CREATE TABLE IF NOT EXISTS gta_sale_mapping (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      company_id INT NOT NULL,
+      apg_party_id INT NOT NULL,
+      gta_party_id INT NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_gta_map (company_id, apg_party_id)
+    )`,
+  ]],
 ];
 
 function indexExists(conn, table, name) {

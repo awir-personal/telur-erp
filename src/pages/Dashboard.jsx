@@ -29,7 +29,8 @@ export default function Dashboard() {
     perms.payment && x.todo.unallocatedSale > 0 && [`Uang masuk Rp ${rp(x.todo.unallocatedSale)} belum dialokasikan ke invoice`, '/uang-masuk'],
     perms.payment && x.todo.unallocatedPurchase > 0 && [`Uang keluar ke supplier Rp ${rp(x.todo.unallocatedPurchase)} belum dialokasikan`, '/uang-keluar'],
     x.payable.dueSoonCount > 0 && [`${x.payable.dueSoonCount} nota supplier jatuh tempo ≤ 7 hari (Rp ${rp(x.payable.dueSoon)})`, '/laporan'],
-    perms.approve && x.pendingApprovals > 0 && [`${x.pendingApprovals} permintaan menunggu persetujuan Anda`, '/persetujuan'],
+    perms.approve_manager && x.approvals?.manager > 0 && [`${x.approvals.manager} dokumen menunggu persetujuan Manager`, '/persetujuan'],
+    perms.approve_ceo && x.approvals?.ceo > 0 && [`${x.approvals.ceo} dokumen menunggu validasi CEO`, '/persetujuan'],
     perms.backup && (!x.lastBackupAt || (Date.now() - Date.parse(x.lastBackupAt)) / 86400000 > 7) &&
       [x.lastBackupAt ? `Backup terakhir ${tgl(x.lastBackupAt.slice(0, 10))}, sudah lebih dari 7 hari` : 'Belum pernah backup database', '/pengaturan'],
   ].filter(Boolean);

@@ -62,6 +62,25 @@ test('setup master pertama, hanya sekali, wajib kode setup', async () => {
   S.master = (await ok(call('POST', '/auth/login', { name: 'bos', pin: '135790' }))).token; // nama tidak peka huruf besar
 });
 
+test('sesi berakhir 00:00 WIB: expiry = tengah malam WIB berikutnya, dan ditolak setelah lewat', async () => {
+  const A = require('../server/auth');
+  // invarian: selalu jatuh di 00:00:00 WIB, selalu di masa depan, ≤ 24 jam
+  const WIB = 7 * 3600000;
+  for (const now of [Date.UTC(2026, 11, 30, 10), Date.UTC(2026, 11, 30, 20), Date.UTC(2026, 11, 30, 16, 59)]) {
+    const r = A.nextMidnightWibUtc(now);
+    const wib = new Date(r.getTime() + WIB);
+    assert.deepEqual([wib.getUTCHours(), wib.getUTCMinutes(), wib.getUTCSeconds()], [0, 0, 0]);
+    assert.ok(r.getTime() > now && r.getTime() - now <= 24 * 3600000);
+  }
+  // login mengembalikan expiresAt = tengah malam WIB berikutnya (toleransi 5 dtk)
+  const lr = await ok(call('POST', '/auth/login', { name: 'bos', pin: '135790' }));
+  assert.ok(typeof lr.expiresAt === 'number' && Math.abs(lr.expiresAt - A.nextMidnightWibUtc().getTime()) < 5000, String(lr.expiresAt));
+  assert.ok(lr.expiresAt > Date.now());
+  // paksa sesi ke masa lalu → request berikutnya 401
+  await pool.query('UPDATE sessions SET expires_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE token_hash = ?', [A.sha256(lr.token)]);
+  assert.equal((await call('GET', '/auth/me', null, lr.token)).status, 401);
+});
+
 test('master buat user, PIN sementara wajib diganti, reset PIN, kunci setelah 5x salah', async () => {
   assert.equal((await call('GET', '/users')).status, 401);
   const a = await ok(call('POST', '/users', { name: 'Admin1', role: 'admin' }, S.master));
@@ -249,17 +268,11 @@ test('import sheet contoh: preview, commit, selisih 3860 muncul & bisa dijustifi
   // invoice manual tetap tidak boleh memakai nomor yang sudah ada; invoice dobel hasil import tetap bisa diedit
   const manualBody = { kind: 'sale', date: '2026-01-02', party_id: i3860.party_id, lines: [{ item_id: S.curah, unit_id: S.kg, qty: 1, price: 1 }] };
   assert.equal((await call('POST', '/invoices', { ...manualBody, number: '3860' }, S.admin)).status, 400);
-  // i3860b SUDAH lunas → editnya tidak langsung berlaku, masuk antrean persetujuan (keputusan #1).
+  // i3860b SUDAH lunas → edit langsung berlaku selama total ≥ terbayar (Fase B: lock/approval, bukan antrean terpisah).
   const full = await ok(call('GET', `/invoices/${i3860b.id}`, null, S.fin));
   const sameLines = full.lines.map((l) => ({ item_id: l.item_id, unit_id: l.unit_id, qty: l.qty, price: l.price }));
-  const pend = await ok(call('PUT', `/invoices/${i3860b.id}`, { ...manualBody, number: '3860', notes: 'diedit', lines: sameLines }, S.admin));
-  assert.equal(pend.pending, true);
-  assert.equal((await ok(call('GET', `/invoices/${i3860b.id}`, null, S.fin))).notes, full.notes || null); // belum berubah sebelum disetujui
-  const paList = await ok(call('GET', '/approvals', null, S.master));
-  const pa = paList.find((x) => x.type === 'invoice_edit' && x.target_id === i3860b.id);
-  assert.ok(pa && pa.requested_by_name === 'Admin1');
-  await ok(call('POST', `/approvals/${pa.id}/approve`, {}, S.master));
-  assert.equal((await ok(call('GET', `/invoices/${i3860b.id}`, null, S.fin))).notes, 'diedit'); // setelah disetujui, berlaku
+  await ok(call('PUT', `/invoices/${i3860b.id}`, { ...manualBody, number: '3860', notes: 'diedit', lines: sameLines }, S.admin));
+  assert.equal((await ok(call('GET', `/invoices/${i3860b.id}`, null, S.fin))).notes, 'diedit');
 
   // nomor yang dulu diimport dengan cara LAMA (digabung, import_seq NULL) / diketik manual -> semua barisnya dilewati
   const legacy = await ok(call('POST', '/invoices', { ...manualBody, number: 'LAMA-2099' }, S.admin));
@@ -298,49 +311,48 @@ test('pemisahan tugas #3: admin boleh impor invoice tapi TIDAK membuat pembayara
   assert.equal(pays.length, 0);
 });
 
-test('Lapis 3 #1: edit invoice lunas → total ≥ terbayar + antre persetujuan; finance tak bisa menyetujui', async () => {
+test('Workflow #1: edit invoice lunas (total ≥ terbayar) langsung berlaku; rantai Manager→CEO + lock', async () => {
   // invoice baru total 200.000, dibayar 150.000
   const inv = await ok(call('POST', '/invoices', { kind: 'sale', date: '2099-08-01', party_id: S.cust, lines: [{ item_id: S.curah, unit_id: S.kg, qty: 10, price: 20000 }] }, S.admin));
   await ok(call('POST', '/payments', { kind: 'sale', party_id: S.cust, method: 'cash', date: '2099-08-02', amount: 150000, allocations: [{ invoice_id: inv.id, amount: 150000 }] }, S.fin));
   const line = (qty, price) => ({ kind: 'sale', date: '2099-08-01', party_id: S.cust, lines: [{ item_id: S.curah, unit_id: S.kg, qty, price }] });
-  // total baru 100.000 < 150.000 terbayar → ditolak langsung
+  // total baru 100.000 < 150.000 terbayar → ditolak
   assert.equal((await call('PUT', `/invoices/${inv.id}`, line(10, 10000), S.admin)).status, 400);
-  // total baru 250.000 ≥ terbayar → antre (pending), belum berubah
-  const p1 = await ok(call('PUT', `/invoices/${inv.id}`, line(10, 25000), S.admin));
-  assert.equal(p1.pending, true);
-  assert.equal((await ok(call('GET', `/invoices/${inv.id}`, null, S.fin))).total, 200000);
-  // sudah ada pending → pengajuan kedua ditolak
-  assert.equal((await call('PUT', `/invoices/${inv.id}`, line(10, 26000), S.admin)).status, 400);
-  // finance tak punya izin approve
-  const [pa] = await ok(call('GET', '/approvals', null, S.master));
-  assert.equal((await call('POST', `/approvals/${pa.id}/approve`, {}, S.fin)).status, 403);
-  // master menyetujui → total jadi 250.000
-  await ok(call('POST', `/approvals/${pa.id}/approve`, {}, S.master));
+  // total baru 250.000 ≥ terbayar → langsung berlaku (tak ada antrean)
+  await ok(call('PUT', `/invoices/${inv.id}`, line(10, 25000), S.admin));
   assert.equal((await ok(call('GET', `/invoices/${inv.id}`, null, S.fin))).total, 250000);
-  assert.equal((await ok(call('GET', '/approvals', null, S.master))).length, 0); // antrean kosong lagi
+
+  // Rantai persetujuan: admin tak boleh menyetujui; CEO tak bisa sebelum Manager
+  assert.equal((await call('POST', `/invoices/${inv.id}/approve-manager`, {}, S.admin)).status, 403);
+  assert.equal((await call('POST', `/invoices/${inv.id}/approve-ceo`, {}, S.master)).status, 400); // belum disetujui Manager
+  await ok(call('POST', `/invoices/${inv.id}/approve-manager`, {}, S.master));
+  assert.equal((await ok(call('GET', `/invoices/${inv.id}`, null, S.fin))).wf_status, 'manager');
+  await ok(call('POST', `/invoices/${inv.id}/approve-ceo`, {}, S.master));
+  const locked = await ok(call('GET', `/invoices/${inv.id}`, null, S.fin));
+  assert.deepEqual([locked.wf_status, locked.wf_locked], ['ceo', true]);
+  // terkunci: admin tak bisa edit; master (approve_ceo) bisa, & editnya mereset ke draft
+  assert.equal((await call('PUT', `/invoices/${inv.id}`, line(10, 25000), S.admin)).status, 403);
+  await ok(call('PUT', `/invoices/${inv.id}`, { ...line(10, 25000), notes: 'oleh CEO' }, S.master));
+  assert.equal((await ok(call('GET', `/invoices/${inv.id}`, null, S.fin))).wf_status, 'draft'); // edit mereset persetujuan
 });
 
-test('Lapis 3 #2: write-off di atas Rp 100.000 antre; di bawah ambang langsung; bisa ditolak', async () => {
-  // outstanding 150.000 (>100rb) → round harus antre
+test('Workflow #2: write-off > Rp100.000 butuh CEO; ≤ ambang cukup adjust; dokumen terkunci butuh CEO', async () => {
+  // outstanding 150.000 (>100rb): finance (adjust, tanpa approve_ceo) → 403; master (approve_ceo) → berlaku
   const big = await ok(call('POST', '/invoices', { kind: 'sale', date: '2099-08-10', party_id: S.cust, lines: [{ item_id: S.curah, unit_id: S.kg, qty: 10, price: 15000 }] }, S.admin));
-  const rb = await ok(call('POST', `/invoices/${big.id}/round`, { date: '2099-08-11' }, S.fin));
-  assert.equal(rb.pending, true);
-  assert.equal((await ok(call('GET', `/invoices/${big.id}`, null, S.fin))).outstanding, 150000); // belum berubah
-  // tolak → tetap tidak ada penyesuaian
-  const [paBig] = await ok(call('GET', '/approvals', null, S.master));
-  assert.equal((await call('POST', `/approvals/${paBig.id}/reject`, {}, S.master)).status, 400); // alasan wajib
-  await ok(call('POST', `/approvals/${paBig.id}/reject`, { note: 'tagih dulu' }, S.master));
-  assert.equal((await ok(call('GET', `/invoices/${big.id}`, null, S.fin))).outstanding, 150000);
-  // ajukan lagi lalu setujui → outstanding 0
-  await ok(call('POST', `/invoices/${big.id}/round`, { date: '2099-08-11' }, S.fin));
-  const [paBig2] = await ok(call('GET', '/approvals', null, S.master));
-  await ok(call('POST', `/approvals/${paBig2.id}/approve`, {}, S.master));
+  assert.equal((await call('POST', `/invoices/${big.id}/round`, { date: '2099-08-11' }, S.fin)).status, 403);
+  await ok(call('POST', `/invoices/${big.id}/round`, { date: '2099-08-11' }, S.master));
   assert.equal((await ok(call('GET', `/invoices/${big.id}`, null, S.fin))).outstanding, 0);
-  // outstanding 50.000 (<=100rb) → langsung bulat, tanpa antre
+  // ≤ ambang: 50.000 → finance langsung
   const small = await ok(call('POST', '/invoices', { kind: 'sale', date: '2099-08-12', party_id: S.cust, lines: [{ item_id: S.curah, unit_id: S.kg, qty: 10, price: 5000 }] }, S.admin));
-  const rs = await ok(call('POST', `/invoices/${small.id}/round`, { date: '2099-08-13' }, S.fin));
-  assert.ok(rs.id && !rs.pending);
+  await ok(call('POST', `/invoices/${small.id}/round`, { date: '2099-08-13' }, S.fin));
   assert.equal((await ok(call('GET', `/invoices/${small.id}`, null, S.fin))).outstanding, 0);
+  // dokumen terkunci CEO: finance tak bisa menambah penyesuaian walau kecil; CEO bisa
+  const lk = await ok(call('POST', '/invoices', { kind: 'sale', date: '2099-08-14', party_id: S.cust, lines: [{ item_id: S.curah, unit_id: S.kg, qty: 10, price: 5000 }] }, S.admin));
+  await ok(call('POST', `/invoices/${lk.id}/approve-manager`, {}, S.master));
+  await ok(call('POST', `/invoices/${lk.id}/approve-ceo`, {}, S.master));
+  assert.equal((await call('POST', `/invoices/${lk.id}/round`, { date: '2099-08-15' }, S.fin)).status, 403);
+  await ok(call('POST', `/invoices/${lk.id}/round`, { date: '2099-08-15' }, S.master));
+  assert.equal((await ok(call('GET', `/invoices/${lk.id}`, null, S.fin))).outstanding, 0);
 });
 
 test('nomor otomatis melompati nomor yang sudah terpakai', async () => {
