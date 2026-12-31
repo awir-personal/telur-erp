@@ -434,6 +434,23 @@ const MIGRATIONS = [
       }
     },
   ]],
+  // Justifikasi per baris laporan Cek Qty Beli↔Jual: catatan + tanda "sudah dijelaskan".
+  // Kunci = perusahaan + customer + tanggal + barang + satuan (sama dengan grup baris laporan).
+  ['014_qty_check_notes', [
+    `CREATE TABLE IF NOT EXISTS qty_check_notes (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      company_id INT NOT NULL,
+      customer VARCHAR(120) NOT NULL,
+      trx_date DATE NOT NULL,
+      item VARCHAR(120) NOT NULL,
+      unit VARCHAR(30) NOT NULL,
+      note TEXT NULL,
+      acknowledged TINYINT NOT NULL DEFAULT 0,
+      updated_by INT NULL,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_qcn (company_id, customer, trx_date, item, unit)
+    )`,
+  ]],
 ];
 
 function indexExists(conn, table, name) {

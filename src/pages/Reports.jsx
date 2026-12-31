@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { get, qs } from '../api';
-import { ErrorBox, PageTitle, useAuth, useLoad } from '../components/ui';
+import { get, post, qs } from '../api';
+import { ErrorBox, PageTitle, useAuth, useLoad, useAction } from '../components/ui';
 import { addDays, qty, rp, tgl, today } from '../format';
 import { downloadXlsx, xlDate } from '../lib/excel';
 import { ProfitLoss, BalanceSheet, CashFlow, Journal, Ledger } from './FinanceReports';
@@ -179,33 +179,26 @@ function QtyCheck() {
       {d && !d.inApg && d.rows.length > 0 && (
         <div className="mb-3">
           <button className="btn-ghost" onClick={() => downloadXlsx(`Cek Qty Beli-Jual ${v.from}..${v.to}.xlsx`, [{
-            name: 'Cek Qty', widths: [26, 11, 20, 11, 11, 11, 11, 11],
-            aoa: [['Customer', 'Tanggal', 'Barang', 'Qty beli', 'Qty jual', 'Seharusnya', 'Selisih', 'Status'],
-              ...d.rows.map((x) => [x.customer, xlDate(x.date), x.item + (x.hh ? ' (HH)' : ''), x.bought, x.sold, x.expected, x.selisih, QC_LBL[x.status]])],
+            name: 'Cek Qty', widths: [26, 11, 20, 11, 11, 11, 11, 13, 11, 30],
+            aoa: [['Customer', 'Tanggal', 'Barang', 'Qty beli', 'Qty jual', 'Seharusnya', 'Selisih', 'Status', 'Dijelaskan', 'Catatan'],
+              ...d.rows.map((x) => [x.customer, xlDate(x.date), x.item + (x.hh ? ' (HH)' : ''), x.bought, x.sold, x.expected, x.selisih, QC_LBL[x.status], x.acknowledged ? 'ya' : '', x.note || ''])],
           }])}>⬇ Excel</button>
         </div>
       )}
       <ErrorBox error={r.error} />
       {d?.inApg && <p className="rounded bg-sky-50 p-2 text-sm text-sky-800">Laporan ini khusus perusahaan GTA (pembelian dari APG). Pilih GTA di pilihan perusahaan pada header.</p>}
       {d && !d.inApg && (<>
-        <p className="mb-2 rounded bg-sky-50 p-2 text-xs text-sky-800">Membandingkan <b>qty beli</b> (pembelian GTA dari APG) vs <b>qty jual</b> (penjualan GTA ke customer), dipasangkan lewat "Tarik dari APG" per customer × tanggal × barang. Hari-Hari (HH): beli dibandingkan dengan <b>kg×1,02</b> — selisih positif ≈ susut dianggap wajar. Satuan dengan konversi kg dihitung dalam kg.</p>
+        <p className="mb-2 rounded bg-sky-50 p-2 text-xs text-sky-800">Membandingkan <b>qty beli</b> (pembelian GTA dari APG) vs <b>qty jual</b> (penjualan GTA ke customer), dipasangkan lewat "Tarik dari APG" per customer × tanggal × barang. Hari-Hari (HH): beli dibandingkan dengan <b>kg×{(d.opts?.hhMarkup ?? 1.02)}</b> — selisih positif ≈ susut dianggap wajar. Toleransi "cocok": {qty(d.opts?.tolKg ?? 0.01)} kg{d.opts?.tolPct ? ` / ${d.opts.tolPct}%` : ''} (atur di Pengaturan). Satuan dengan konversi kg dihitung dalam kg.</p>
         <div className="overflow-x-auto rounded border border-slate-300 bg-white">
           <table className="sheet w-full border-collapse">
-            <thead><tr><th>Customer</th><th>Tanggal</th><th>Barang</th><th>Qty beli</th><th>Qty jual</th><th>Seharusnya</th><th>Selisih</th><th>Status</th></tr></thead>
+            <thead><tr><th>Customer</th><th>Tanggal</th><th>Barang</th><th>Qty beli</th><th>Qty jual</th><th>Seharusnya</th><th>Selisih</th><th>Status</th><th>Justifikasi</th></tr></thead>
             <tbody>
-              {!d.rows.length && <tr><td colSpan={8} className="p-3 text-center text-slate-500">Tidak ada data tertaut pada rentang ini</td></tr>}
+              {!d.rows.length && <tr><td colSpan={9} className="p-3 text-center text-slate-500">Tidak ada data tertaut pada rentang ini</td></tr>}
               {d.rows.map((x, i) => (
-                <tr key={i} className={x.status === 'kurang' ? 'bg-red-50' : x.status === 'lebih' ? 'bg-amber-50' : ''}>
-                  <td className="font-medium">{x.customer}</td><td className="whitespace-nowrap">{tgl(x.date)}</td><td>{x.item}{x.hh ? ' · HH' : ''}</td>
-                  <td className="whitespace-nowrap text-right">{qty(x.bought)} {x.unit}</td>
-                  <td className="whitespace-nowrap text-right">{qty(x.sold)} {x.unit}</td>
-                  <td className="text-right text-slate-500">{qty(x.expected)}</td>
-                  <td className={`whitespace-nowrap text-right ${QC_CLR[x.status]}`}>{qty(x.selisih)}{x.hh && x.susut ? ` (susut ${qty(x.susut)})` : ''}</td>
-                  <td className={QC_CLR[x.status]}>{QC_LBL[x.status]}</td>
-                </tr>
+                <QtyRow key={`${x.customer}\u0000${x.date}\u0000${x.item}\u0000${x.unit}`} x={x} reload={r.reload} />
               ))}
             </tbody>
-            <tfoot><tr className="bg-slate-100 font-semibold"><td colSpan={3}>Total ({d.totals.beda} beda)</td><td className="text-right">{qty(d.totals.bought)}</td><td className="text-right">{qty(d.totals.sold)}</td><td colSpan={3} /></tr></tfoot>
+            <tfoot><tr className="bg-slate-100 font-semibold"><td colSpan={3}>Total ({d.totals.beda} beda{d.totals.dijelaskan ? `, ${d.totals.dijelaskan} dijelaskan` : ''})</td><td className="text-right">{qty(d.totals.bought)}</td><td className="text-right">{qty(d.totals.sold)}</td><td colSpan={4} /></tr></tfoot>
           </table>
         </div>
         {(d.orphanSales.length > 0 || d.orphanPurchases.length > 0) && (
@@ -214,9 +207,48 @@ function QtyCheck() {
             <OrphanBox title="Beli belum ada penjualan" rows={d.orphanPurchases} />
           </div>
         )}
-        <p className="mt-2 text-xs text-slate-500">Pasangan beli↔jual dibuat saat "Tarik dari APG". "Jual tanpa pembelian tertaut" = nota penjualan manual atau sumbernya tak ada. "Beli belum ada penjualan" = sudah ditarik dari APG tapi draft penjualannya belum dibuat (customer APG belum dipetakan ke customer GTA). <b>Inti dulu</b>: toleransi harga, petunjuk beda tanggal, dan justifikasi tersimpan belum termasuk.</p>
+        <p className="mt-2 text-xs text-slate-500">Pasangan beli↔jual dibuat saat "Tarik dari APG". "Jual tanpa pembelian tertaut" = nota penjualan manual atau sumbernya tak ada. "Beli belum ada penjualan" = sudah ditarik dari APG tapi draft penjualannya belum dibuat. <b>💡 Saran pasangan</b> = kemungkinan pasangan dalam ±{d.opts?.dateWindow ?? 2} hari (barang &amp; qty sama). <b>Justifikasi</b>: tulis alasan &amp; centang "sudah dijelaskan" → baris tak lagi dihitung "beda" (tersimpan antar rentang).</p>
       </>)}
     </div>
+  );
+}
+
+function QtyRow({ x, reload }) {
+  const a = useAction();
+  const [editing, setEditing] = useState(false);
+  const [note, setNote] = useState(x.note || '');
+  const flagged = x.status !== 'cocok';
+  const save = (acknowledged) => a.run(async () => {
+    await post('/reports/qty-check/note', { customer: x.customer, date: x.date, item: x.item, unit: x.unit, note, acknowledged });
+    setEditing(false); reload();
+  });
+  const rowCls = x.acknowledged ? 'bg-slate-50 text-slate-500' : x.status === 'kurang' ? 'bg-red-50' : x.status === 'lebih' ? 'bg-amber-50' : '';
+  return (
+    <tr className={rowCls}>
+      <td className="font-medium">{x.customer}</td><td className="whitespace-nowrap">{tgl(x.date)}</td><td>{x.item}{x.hh ? ' · HH' : ''}</td>
+      <td className="whitespace-nowrap text-right">{qty(x.bought)} {x.unit}</td>
+      <td className="whitespace-nowrap text-right">{qty(x.sold)} {x.unit}</td>
+      <td className="text-right text-slate-500">{qty(x.expected)}</td>
+      <td className={`whitespace-nowrap text-right ${x.acknowledged ? '' : QC_CLR[x.status]}`}>{qty(x.selisih)}{x.hh && x.susut ? ` (susut ${qty(x.susut)})` : ''}</td>
+      <td className={x.acknowledged ? '' : QC_CLR[x.status]}>{QC_LBL[x.status]}{x.acknowledged ? ' ✓' : ''}</td>
+      <td className="text-xs">
+        {!flagged ? <span className="text-slate-400">—</span> : editing ? (
+          <div className="flex flex-col gap-1" style={{ minWidth: 200 }}>
+            <textarea className="inp text-xs" rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Alasan selisih…" />
+            <div className="flex flex-wrap gap-1">
+              <button className="btn-primary px-2 py-0.5 text-xs" disabled={a.busy} onClick={() => save(true)}>Simpan &amp; tandai</button>
+              <button className="btn-ghost px-2 py-0.5 text-xs" disabled={a.busy} onClick={() => save(false)}>Simpan saja</button>
+              <button className="btn-ghost px-2 py-0.5 text-xs" onClick={() => { setNote(x.note || ''); setEditing(false); }}>Batal</button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1">
+            {x.note ? <span title={x.note}>📝 {x.note.length > 24 ? x.note.slice(0, 24) + '…' : x.note}</span> : <span className="text-slate-400">belum ada</span>}
+            <button className="btn-ghost px-1 py-0.5 text-xs" onClick={() => setEditing(true)}>{x.note || x.acknowledged ? 'Ubah' : 'Jelaskan'}</button>
+          </div>
+        )}
+      </td>
+    </tr>
   );
 }
 
@@ -227,11 +259,17 @@ function OrphanBox({ title, rows, showCust }) {
       {!rows.length ? <p className="p-2 text-xs text-slate-500">Tidak ada</p> : (
         <div className="overflow-x-auto">
           <table className="sheet w-full border-collapse text-xs">
-            <thead><tr><th>No</th><th>Tgl</th>{showCust && <th>Customer</th>}<th>Barang</th></tr></thead>
+            <thead><tr><th>No</th><th>Tgl</th>{showCust && <th>Customer</th>}<th>Barang</th><th>Saran pasangan</th></tr></thead>
             <tbody>
               {rows.map((x, i) => (
                 <tr key={i}><td className="whitespace-nowrap">{x.number}</td><td className="whitespace-nowrap">{tgl(x.date)}</td>{showCust && <td>{x.customer}</td>}
-                  <td>{x.items.map((it) => `${qty(it.qty)} ${it.unit} ${it.item}`).join(', ')}</td></tr>
+                  <td>{x.items.map((it) => `${qty(it.qty)} ${it.unit} ${it.item}`).join(', ')}</td>
+                  <td>{x.hints && x.hints.length ? x.hints.map((h, j) => (
+                    <span key={j} className="mr-1 whitespace-nowrap rounded bg-sky-50 px-1 text-sky-800" title={`${h.item}${h.customer ? ' · ' + h.customer : ''}`}>
+                      💡 {h.number} ({h.daysApart === 0 ? 'tgl sama' : `±${h.daysApart} hr`})
+                    </span>
+                  )) : <span className="text-slate-400">—</span>}</td>
+                </tr>
               ))}
             </tbody>
           </table>

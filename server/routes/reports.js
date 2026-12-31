@@ -1,7 +1,7 @@
 const express = require('express');
 const { requirePerm, can } = require('../auth');
 const { round2, agingBucket, AGING_BUCKETS, addDays, todayWIB, EPS, lineTotal, qtyCheckRows } = require('../calc');
-const { bad, log, tx, loadInvoices } = require('../lib');
+const { bad, log, tx, loadInvoices, skey } = require('../lib');
 const { parseSheet } = require('../importer');
 const { isDefaultBranch, norm } = require('../hariHari');
 
@@ -96,13 +96,57 @@ module.exports = function reportRoutes(pool) {
   // customer × tanggal × barang, ditaut lewat source_invoice_id ("Tarik dari APG"). GTA saja —
   // di APG (perusahaan 1) fitur ini tak berlaku (penjualan APG non-GTA diabaikan, sesuai keputusan user).
   const APG = 1;
+  // Opsi Cek Qty per perusahaan (dari tabel settings via skey). Default = aturan v5.11.
+  async function qtyOpts(cid) {
+    const [rows] = await pool.query('SELECT k, v FROM settings');
+    const all = new Map(rows.map((x) => [x.k, x.v]));
+    const g = (k, d) => { const v = all.get(skey(cid, k)); const n = Number(v); return v != null && Number.isFinite(n) ? n : d; };
+    return { tolKg: g('qtycheck_tol_kg', 0.01), tolPct: g('qtycheck_tol_pct', 0), hhMarkup: g('qtycheck_hh_markup', 1.02), dateWindow: g('qtycheck_date_window', 2) };
+  }
+  const noteKey = (customer, date, item, unit) => `${customer}\u0000${date}\u0000${item}\u0000${unit}`;
   r.get('/reports/qty-check', requirePerm('laporan.view'), async (req, res) => {
     const from = req.query.from || addDays(todayWIB(), -30);
     const to = req.query.to || todayWIB();
-    if (req.cid === APG) return res.json({ inApg: true, from, to, rows: [], orphanSales: [], orphanPurchases: [], totals: { bought: 0, sold: 0, beda: 0 } });
+    if (req.cid === APG) return res.json({ inApg: true, from, to, opts: await qtyOpts(req.cid), rows: [], orphanSales: [], orphanPurchases: [], totals: { bought: 0, sold: 0, beda: 0, dijelaskan: 0 } });
+    const opts = await qtyOpts(req.cid);
     const sales = await loadInvoices(pool, req.cid, 'i.kind = "sale" AND i.date BETWEEN ? AND ?', [from, to]);
     const purchases = await loadInvoices(pool, req.cid, 'i.kind = "purchase" AND i.date BETWEEN ? AND ?', [from, to]);
-    res.json({ inApg: false, from, to, ...qtyCheckRows(sales, purchases) });
+    const out = qtyCheckRows(sales, purchases, opts);
+    // Tempel catatan/justifikasi tersimpan; baris yang "sudah dijelaskan" tak dihitung sebagai beda.
+    const [notes] = await pool.query(
+      'SELECT customer, DATE_FORMAT(trx_date, "%Y-%m-%d") AS date, item, unit, note, acknowledged FROM qty_check_notes WHERE company_id = ?', [req.cid]);
+    const byKey = new Map(notes.map((n) => [noteKey(n.customer, n.date, n.item, n.unit), n]));
+    for (const row of out.rows) {
+      const n = byKey.get(noteKey(row.customer, row.date, row.item, row.unit));
+      row.note = n ? (n.note || '') : '';
+      row.acknowledged = n ? !!n.acknowledged : false;
+    }
+    out.totals.beda = out.rows.filter((x) => x.status !== 'cocok' && !x.acknowledged).length;
+    out.totals.dijelaskan = out.rows.filter((x) => x.status !== 'cocok' && x.acknowledged).length;
+    res.json({ inApg: false, from, to, opts, ...out });
+  });
+  // Simpan/ubah justifikasi satu baris (upsert; kosong + tak di-ack = hapus barisnya).
+  r.post('/reports/qty-check/note', requirePerm('laporan.view'), async (req, res) => {
+    if (req.cid === APG) return bad(res, 'Laporan ini khusus perusahaan GTA');
+    const b = req.body || {};
+    const customer = String(b.customer || '').trim();
+    const date = String(b.date || '').trim();
+    const item = String(b.item || '').trim();
+    const unit = String(b.unit || '').trim();
+    if (!customer || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !item || !unit) return bad(res, 'Data baris tidak lengkap');
+    const note = String(b.note || '').trim().slice(0, 1000);
+    const acknowledged = b.acknowledged ? 1 : 0;
+    if (!note && !acknowledged) {
+      await pool.query('DELETE FROM qty_check_notes WHERE company_id = ? AND customer = ? AND trx_date = ? AND item = ? AND unit = ?', [req.cid, customer, date, item, unit]);
+    } else {
+      await pool.query(
+        `INSERT INTO qty_check_notes (company_id, customer, trx_date, item, unit, note, acknowledged, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE note = VALUES(note), acknowledged = VALUES(acknowledged), updated_by = VALUES(updated_by)`,
+        [req.cid, customer, date, item, unit, note, acknowledged, req.user.id]);
+    }
+    await log(pool, req.user, 'update', 'qty_check_note', null, { customer, date, item, unit, acknowledged });
+    res.json({ ok: true });
   });
 
   // ===== Import sheet penjualan =====

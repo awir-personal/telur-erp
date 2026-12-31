@@ -1,7 +1,7 @@
 {
   "name": "telur-erp",
   "productName": "Telur ERP",
-  "version": "5.13.0",
+  "version": "5.14.0",
   "description": "ERP sederhana distribusi telur: penjualan, pembelian, pembayaran multi-invoice, piutang/hutang, margin",
   "private": true,
   "type": "commonjs",

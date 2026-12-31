@@ -6,7 +6,7 @@ import { waktu } from '../format';
 import { DEFAULT_DISCOUNTS, DEFAULT_ALIASES } from '../lib/esbTemplate.mjs';
 
 export default function SettingsPage() {
-  const { perms } = useAuth();
+  const { perms, company } = useAuth();
   const canSettings = perms['pengaturan.view']; // kelola perusahaan + log
   return (
     <div className="space-y-3">
@@ -15,6 +15,7 @@ export default function SettingsPage() {
         <div className="card"><h3 className="mb-2 font-semibold">Ganti PIN saya</h3><ChangePinForm /></div>
         {canSettings && <General />}
         {canSettings && <EsbConfig />}
+        {canSettings && company?.code !== 'APG' && <QtyCheckConfig />}
         {perms['backup.view'] && <Backup />}
       </div>
       {canSettings && <Logs />}
@@ -116,6 +117,58 @@ function EsbConfig() {
       <ErrorBox error={a.error} />
       {saved && <p className="text-sm text-green-700">Tersimpan.</p>}
       <button className="btn-primary" disabled={a.busy}>Simpan setelan ESB</button>
+    </form>
+  );
+}
+
+// Setelan laporan "Cek Qty Beli↔Jual" (GTA): ambang selisih yang dianggap wajar, markup Hari-Hari,
+// dan jendela ±hari untuk menyarankan pasangan nota orphan. Kosong/default = aturan v5.11.
+const QTY_DEFAULTS = { qtycheck_tol_kg: 0.01, qtycheck_tol_pct: 0, qtycheck_hh_markup: 1.02, qtycheck_date_window: 2 };
+function QtyCheckConfig() {
+  const { company } = useAuth();
+  const s = useLoad(() => get('/settings'), []);
+  const [f, setF] = useState(null);
+  const [saved, setSaved] = useState(false);
+  const a = useAction();
+  useEffect(() => {
+    if (s.data) setF(Object.fromEntries(Object.keys(QTY_DEFAULTS).map((k) => [k, s.data[k] ?? QTY_DEFAULTS[k]])));
+  }, [s.data]);
+  if (!f) return <div className="card"><ErrorBox error={s.error} /></div>;
+  const upd = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const save = (e) => {
+    e.preventDefault(); setSaved(false);
+    a.run(async () => {
+      await put('/settings', {
+        qtycheck_tol_kg: Number(f.qtycheck_tol_kg), qtycheck_tol_pct: Number(f.qtycheck_tol_pct),
+        qtycheck_hh_markup: Number(f.qtycheck_hh_markup), qtycheck_date_window: Number(f.qtycheck_date_window),
+      });
+      setSaved(true); s.reload();
+    });
+  };
+  const reset = () => setF({ ...QTY_DEFAULTS });
+  return (
+    <form className="card space-y-3" onSubmit={save}>
+      <h3 className="font-semibold">Cek Qty Beli↔Jual — {company.code}</h3>
+      <p className="text-xs text-slate-500">Mengatur laporan "Cek Qty Beli↔Jual" di halaman Laporan. Berlaku untuk perusahaan {company.code}.</p>
+      <Field label="Toleransi selisih (kg) — selisih sampai sebesar ini dianggap cocok">
+        <input className="inp" type="number" step="0.01" min="0" value={f.qtycheck_tol_kg} onChange={upd('qtycheck_tol_kg')} />
+      </Field>
+      <Field label="Toleransi selisih (%) — atau sampai sekian % dari qty seharusnya (0 = tak dipakai)">
+        <input className="inp" type="number" step="0.1" min="0" max="100" value={f.qtycheck_tol_pct} onChange={upd('qtycheck_tol_pct')} />
+      </Field>
+      <Field label="Pengali Hari-Hari (kg × ini) — default 1,02">
+        <input className="inp" type="number" step="0.01" min="1" max="2" value={f.qtycheck_hh_markup} onChange={upd('qtycheck_hh_markup')} />
+      </Field>
+      <Field label="Jendela beda tanggal (± hari) — saran pasangan nota orphan">
+        <input className="inp" type="number" step="1" min="0" max="30" value={f.qtycheck_date_window} onChange={upd('qtycheck_date_window')} />
+      </Field>
+      <p className="text-xs text-slate-500">Ambang dipakai yang terbesar antara kg dan %. Contoh: tol 0,01 kg + 1% pada qty 100 → wajar sampai 1 kg.</p>
+      <ErrorBox error={a.error} />
+      {saved && <p className="text-sm text-green-700">Tersimpan.</p>}
+      <div className="flex gap-2">
+        <button className="btn-primary" disabled={a.busy}>Simpan</button>
+        <button type="button" className="btn-ghost" onClick={reset}>Kembalikan default</button>
+      </div>
     </form>
   );
 }

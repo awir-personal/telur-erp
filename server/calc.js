@@ -121,7 +121,16 @@ function itemsOf(inv) {
   return m;
 }
 
-function qtyCheckRows(sales, purchases, eps = 0.01) {
+// opts (semua bisa diatur user, default = aturan v5.11):
+//   tolKg      selisih |kg| ≤ ini dianggap "cocok" (default 0,01)
+//   tolPct     ATAU ≤ tolPct% dari "seharusnya" (diambil yang terbesar; default 0 = tak dipakai)
+//   hhMarkup   pengali kg untuk cabang Hari-Hari (default 1,02)
+//   dateWindow ±hari untuk menyarankan pasangan orphan jual↔beli (default 2)
+function qtyCheckRows(sales, purchases, opts = {}) {
+  const tolKg = Number(opts.tolKg ?? 0.01);
+  const tolPct = Number(opts.tolPct ?? 0);
+  const hhMarkup = Number(opts.hhMarkup ?? HH_MARKUP);
+  const dateWindow = Number(opts.dateWindow ?? 2);
   const purBySrc = new Map();
   for (const p of purchases) if (p.source_invoice_id != null) purBySrc.set(p.source_invoice_id, p);
   const saleSrc = new Set(sales.map((s) => s.source_invoice_id).filter((x) => x != null));
@@ -157,13 +166,38 @@ function qtyCheckRows(sales, purchases, eps = 0.01) {
   }
 
   const rows = [...rowsM.values()].map((r) => {
-    const expected = r.hh ? round2(r.bought * HH_MARKUP) : r.bought;
+    const expected = r.hh ? round2(r.bought * hhMarkup) : r.bought;
     const selisih = round2(r.sold - expected);
+    const tol = Math.max(tolKg, round2(Math.abs(expected) * tolPct / 100));
     let status;
-    if (r.hh) status = selisih < -eps ? 'kurang' : 'cocok'; // lebih (≈ susut) wajar
-    else status = Math.abs(selisih) <= eps ? 'cocok' : (selisih > 0 ? 'lebih' : 'kurang');
+    if (r.hh) status = selisih < -tol ? 'kurang' : 'cocok'; // lebih (≈ susut) wajar
+    else status = Math.abs(selisih) <= tol ? 'cocok' : (selisih > 0 ? 'lebih' : 'kurang');
     return { ...r, expected, selisih, status };
   }).sort((a, b) => a.customer.localeCompare(b.customer) || a.date.localeCompare(b.date) || a.item.localeCompare(b.item));
+
+  // Petunjuk beda tanggal: sarankan pasangan jual↔beli yang punya barang+qty sama (dalam tolKg)
+  // dan tanggalnya dalam ±dateWindow hari. Membantu merekonsiliasi nota yang belum tertaut.
+  const sharedItem = (aItems, bItems) => {
+    for (const a of aItems) for (const b of bItems) {
+      if (a.item === b.item && a.unit === b.unit && Math.abs(Number(a.qty) - Number(b.qty)) <= tolKg) return a.item;
+    }
+    return null;
+  };
+  const topHints = (list) => list.filter(Boolean).sort((a, b) => a.daysApart - b.daysApart).slice(0, 3);
+  for (const os of orphanSales) {
+    os.hints = topHints(orphanPurchases.map((op) => {
+      const d = Math.abs(daysBetween(os.date, op.date));
+      const it = d <= dateWindow ? sharedItem(os.items, op.items) : null;
+      return it ? { number: op.number, date: op.date, daysApart: d, item: it } : null;
+    }));
+  }
+  for (const op of orphanPurchases) {
+    op.hints = topHints(orphanSales.map((os) => {
+      const d = Math.abs(daysBetween(os.date, op.date));
+      const it = d <= dateWindow ? sharedItem(os.items, op.items) : null;
+      return it ? { number: os.number, date: os.date, customer: os.customer, daysApart: d, item: it } : null;
+    }));
+  }
 
   const totals = {
     bought: round2(rows.reduce((s, r) => s + r.bought, 0)),

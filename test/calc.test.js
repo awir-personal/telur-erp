@@ -363,3 +363,45 @@ test('qtyCheckRows: satuan dikonversi ke kg (kg_per_unit)', () => {
   assert.equal(d.rows[0].sold, 30);
   assert.equal(d.rows[0].status, 'cocok');
 });
+
+// v5.14: toleransi (kg/%) & markup HH bisa diatur; default menjaga perilaku v5.11.
+test('qtyCheckRows: toleransi & markup HH bisa diatur (opts)', () => {
+  const L = (item, qty, kg_per_unit = null, unit_name = 'kg') => ({ item_name: item, unit_name, kg_per_unit, qty });
+  const sales = [{ number: 'S1', date: '2026-06-01', party_name: 'Toko A', source_invoice_id: 31, hh_susut: null, lines: [L('Telor Curah', 100)] }];
+  const purchases = [{ number: 'P1', date: '2026-06-01', party_name: 'APG / Farm', source_invoice_id: 31, hh_susut: null, lines: [L('Telor Curah', 101)] }];
+  // Default: selisih -1 kg > 0,01 => kurang (mutasi default tol -> gagal di sini).
+  assert.equal(C.qtyCheckRows(sales, purchases).rows[0].status, 'kurang');
+  // tolKg 1 => cocok.
+  assert.equal(C.qtyCheckRows(sales, purchases, { tolKg: 1 }).rows[0].status, 'cocok');
+  // tolPct 1% dari expected 101 = 1,01 => cocok.
+  assert.equal(C.qtyCheckRows(sales, purchases, { tolPct: 1 }).rows[0].status, 'cocok');
+
+  // markup HH bisa diubah.
+  const hhS = [{ number: 'S2', date: '2026-06-02', party_name: 'Hari-Hari Depok', source_invoice_id: 32, hh_susut: '0', lines: [L('Telor Curah', 105)] }];
+  const hhP = [{ number: 'P2', date: '2026-06-02', party_name: 'APG / Farm', source_invoice_id: 32, hh_susut: null, lines: [L('Telor Curah', 100)] }];
+  assert.equal(C.qtyCheckRows(hhS, hhP, { hhMarkup: 1.05 }).rows[0].expected, 105); // 100×1,05
+  assert.equal(C.qtyCheckRows(hhS, hhP, { hhMarkup: 1.05 }).rows[0].status, 'cocok');
+  assert.equal(C.qtyCheckRows(hhS, hhP, { hhMarkup: 1.02 }).rows[0].expected, 102); // default beda
+});
+
+// v5.14: saran pasangan orphan jual↔beli dalam ±dateWindow hari (barang+qty sama).
+test('qtyCheckRows: hint pasangan orphan dalam jendela tanggal', () => {
+  const L = (item, qty) => ({ item_name: item, unit_name: 'kg', kg_per_unit: null, qty });
+  const sales = [{ number: 'S9', date: '2026-07-10', party_name: 'Toko X', source_invoice_id: null, hh_susut: null, lines: [L('Telor Curah', 70)] }];
+  const purchases = [
+    { number: 'P7', date: '2026-07-11', party_name: 'APG / Farm', source_invoice_id: 77, hh_susut: null, lines: [L('Telor Curah', 70)] }, // ±1 hari, qty sama
+    { number: 'P8', date: '2026-07-20', party_name: 'APG / Farm', source_invoice_id: 78, hh_susut: null, lines: [L('Telor Curah', 70)] }, // di luar ±2 hari
+  ];
+  const d = C.qtyCheckRows(sales, purchases, { dateWindow: 2 });
+  assert.equal(d.orphanSales.length, 1);
+  assert.equal(d.orphanSales[0].hints.length, 1); // hanya P7 (P8 di luar jendela)
+  assert.equal(d.orphanSales[0].hints[0].number, 'P7');
+  assert.equal(d.orphanSales[0].hints[0].daysApart, 1);
+  // orphan beli juga dapat hint balik ke S9 (P7), P8 tak dapat.
+  const byNum = Object.fromEntries(d.orphanPurchases.map((p) => [p.number, p]));
+  assert.equal(byNum.P7.hints.length, 1);
+  assert.equal(byNum.P7.hints[0].number, 'S9');
+  assert.equal(byNum.P8.hints.length, 0);
+  // Jendela lebih lebar menangkap P8 juga.
+  assert.equal(C.qtyCheckRows(sales, purchases, { dateWindow: 15 }).orphanSales[0].hints.length, 2);
+});

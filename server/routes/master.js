@@ -154,6 +154,12 @@ module.exports = function masterRoutes(pool) {
     for (const k of ['esb_discounts', 'esb_aliases']) {
       if (all.has(skey(req.cid, k))) { try { out[k] = JSON.parse(all.get(skey(req.cid, k))); } catch { /* abaikan nilai rusak */ } }
     }
+    // Setelan laporan Cek Qty Beli↔Jual (angka per perusahaan; default = aturan v5.11).
+    const qdef = { qtycheck_tol_kg: 0.01, qtycheck_tol_pct: 0, qtycheck_hh_markup: 1.02, qtycheck_date_window: 2 };
+    for (const [k, d] of Object.entries(qdef)) {
+      const v = all.has(skey(req.cid, k)) ? Number(all.get(skey(req.cid, k))) : NaN;
+      out[k] = Number.isFinite(v) ? v : d;
+    }
     if (all.has('last_backup_at')) out.last_backup_at = all.get('last_backup_at');
     res.json(out);
   });
@@ -170,12 +176,17 @@ module.exports = function masterRoutes(pool) {
   const cleanAliases = (v) => (Array.isArray(v) ? v : [])
     .map((a) => ({ contains: String(a?.contains || '').trim(), customer: String(a?.customer || '').trim() }))
     .filter((a) => a.contains && a.customer);
+  const clampNum = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
   r.put('/settings', requirePerm('pengaturan.update'), async (req, res) => {
     const allowed = {
       company_name: (v) => reqStr(v, 'Nama perusahaan', 120),
       company_address: (v) => optStr(v, 250) || '', company_phone: (v) => optStr(v, 60) || '',
       esb_discounts: (v) => JSON.stringify(cleanDiscounts(v)),
       esb_aliases: (v) => JSON.stringify(cleanAliases(v)),
+      qtycheck_tol_kg: (v) => String(clampNum(v, 0, 100000, 0.01)),
+      qtycheck_tol_pct: (v) => String(clampNum(v, 0, 100, 0)),
+      qtycheck_hh_markup: (v) => String(clampNum(v, 1, 2, 1.02)),
+      qtycheck_date_window: (v) => String(Math.round(clampNum(v, 0, 30, 2))),
     };
     for (const [k, fn] of Object.entries(allowed)) {
       if (req.body[k] == null) continue;

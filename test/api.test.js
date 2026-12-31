@@ -941,3 +941,54 @@ test('presence: ping mencatat pelaku & mengembalikan daftar online', async () =>
   assert.ok(d.users.every((u) => typeof u.id === 'number' && typeof u.name === 'string' && typeof u.secondsAgo === 'number'));
   assert.ok(d.users.some((u) => u.secondsAgo <= 5)); // pelaku baru saja terlihat
 });
+
+test('v5.14 Cek Qty lanjutan: toleransi dari setelan (clamp), & justifikasi "sudah dijelaskan" keluar dari hitungan beda', async () => {
+  const QG = (m, p, b) => callC(2, m, p, b, S.master); // GTA, SUPERADMIN (admin kehilangan laporan.view)
+  // Pasangan beli↔jual tertaut via "Tarik dari APG": APG customer bertanda GTA → dipetakan → tarik membuat draft jual GTA.
+  const tagId = (await ok(call('POST', '/parties', { kind: 'customer', name: 'QCekTag 2099', gta_purchase: true }, S.master))).id;
+  const apgSale = await ok(call('POST', '/invoices', { kind: 'sale', number: 'QC-1', date: '2099-09-01', party_id: tagId, lines: [{ item_id: S.curah, unit_id: S.kg, qty: 100, price: 27000 }] }, S.master));
+  await ok(QG('POST', '/gta/sale-mapping', { apg_party_id: tagId, gta_party_name: 'QCek Cust' }));
+  await ok(QG('POST', '/gta/apg-pull', {}));
+  const gsale = (await ok(QG('GET', '/invoices?kind=sale'))).find((i) => i.source_invoice_id === apgSale.id);
+  assert.ok(gsale, 'draft penjualan GTA lanjutan dibuat');
+  // Buat selisih: jual 99 vs beli 100.
+  await ok(QG('PUT', `/invoices/${gsale.id}`, { date: '2099-09-01', party_id: gsale.party_id, lines: [{ item_id: S.curah, unit_id: S.kg, qty: 99, price: 27000 }] }));
+
+  const R = '?from=2099-09-01&to=2099-09-30';
+  const findRow = (d) => d.rows.find((r) => r.customer === 'QCek Cust' && r.date === '2099-09-01' && r.item === 'Telor Curah');
+  let d = await ok(QG('GET', `/reports/qty-check${R}`));
+  let row = findRow(d);
+  assert.ok(row, 'baris tertaut muncul');
+  assert.deepEqual([row.bought, row.sold, row.selisih, row.status], [100, 99, -1, 'kurang']);
+  const beda0 = d.totals.beda;
+  assert.ok(beda0 >= 1);
+
+  // Toleransi dari setelan diterapkan (wiring settings → opts): tol 5 kg → selisih 1 kg jadi "cocok".
+  await ok(QG('PUT', '/settings', { qtycheck_tol_kg: 5 }));
+  d = await ok(QG('GET', `/reports/qty-check${R}`));
+  assert.equal(d.opts.tolKg, 5);
+  assert.equal(findRow(d).status, 'cocok', 'toleransi kg dari setelan diterapkan');
+  await ok(QG('PUT', '/settings', { qtycheck_tol_kg: 0.01 })); // reset
+
+  // Clamp setelan di luar rentang.
+  await ok(QG('PUT', '/settings', { qtycheck_tol_pct: 999, qtycheck_hh_markup: 9, qtycheck_date_window: 99 }));
+  const s = await ok(QG('GET', '/settings'));
+  assert.deepEqual([s.qtycheck_tol_pct, s.qtycheck_hh_markup, s.qtycheck_date_window], [100, 2, 30]);
+  await ok(QG('PUT', '/settings', { qtycheck_tol_pct: 0, qtycheck_hh_markup: 1.02, qtycheck_date_window: 2 })); // reset
+
+  // Justifikasi: catatan + "sudah dijelaskan" → baris tak dihitung beda, tapi status tetap.
+  await ok(QG('POST', '/reports/qty-check/note', { customer: 'QCek Cust', date: '2099-09-01', item: 'Telor Curah', unit: 'kg', note: 'retur 1 kg', acknowledged: true }));
+  d = await ok(QG('GET', `/reports/qty-check${R}`));
+  row = findRow(d);
+  assert.equal(row.acknowledged, true);
+  assert.equal(row.note, 'retur 1 kg');
+  assert.equal(row.status, 'kurang', 'justifikasi tidak mengubah status, hanya hitungan');
+  assert.equal(d.totals.dijelaskan, 1);
+  assert.equal(d.totals.beda, beda0 - 1, 'baris yang dijelaskan keluar dari hitungan beda');
+
+  // Hapus justifikasi (kosong + tak di-ack) → dihitung beda lagi.
+  await ok(QG('POST', '/reports/qty-check/note', { customer: 'QCek Cust', date: '2099-09-01', item: 'Telor Curah', unit: 'kg', note: '', acknowledged: false }));
+  d = await ok(QG('GET', `/reports/qty-check${R}`));
+  assert.equal(findRow(d).acknowledged, false);
+  assert.equal(d.totals.beda, beda0, 'baris kembali dihitung beda setelah justifikasi dihapus');
+});
