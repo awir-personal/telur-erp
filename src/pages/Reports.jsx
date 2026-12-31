@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { get, post, qs } from '../api';
-import { ErrorBox, PageTitle, useAuth, useLoad, useAction } from '../components/ui';
+import { ErrorBox, PageTitle, RefreshButton, useAuth, useLoad, useAction } from '../components/ui';
 import { addDays, qty, rp, tgl, today } from '../format';
 import { downloadXlsx, xlDate } from '../lib/excel';
 import { ProfitLoss, BalanceSheet, CashFlow, Journal, Ledger } from './FinanceReports';
@@ -50,6 +50,7 @@ function Aging({ kind }) {
     <div>
       <div className="mb-3 flex flex-wrap items-end gap-2">
         <label><span className="lbl">Per tanggal</span><input type="date" className="inp" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></label>
+        <RefreshButton loading={r.loading} onClick={r.reload} />
         <button className="btn-ghost" disabled={!d?.rows.length} onClick={() => downloadXlsx(`Umur ${kind === 'sale' ? 'Piutang' : 'Hutang'} ${asOf}.xlsx`, [{
           name: kind === 'sale' ? 'Piutang' : 'Hutang', widths: [28, 10, 11, 11, ...BUCKETS.map(() => 14), 14],
           aoa: [[kind === 'sale' ? 'Customer' : 'Supplier', 'No', 'Tanggal', 'Jatuh tempo', ...BUCKETS.map(([, v]) => v), 'Sisa'],
@@ -91,11 +92,12 @@ function Aging({ kind }) {
   );
 }
 
-function Range({ v, set }) {
+function Range({ v, set, onRefresh, loading }) {
   return (
-    <div className="mb-3 flex flex-wrap gap-2">
+    <div className="mb-3 flex flex-wrap items-end gap-2">
       <label><span className="lbl">Dari</span><input type="date" className="inp" value={v.from} onChange={(e) => set({ ...v, from: e.target.value })} /></label>
       <label><span className="lbl">Sampai</span><input type="date" className="inp" value={v.to} onChange={(e) => set({ ...v, to: e.target.value })} /></label>
+      {onRefresh && <RefreshButton loading={loading} onClick={onRefresh} />}
     </div>
   );
 }
@@ -108,7 +110,7 @@ function Margin() {
   const sumOf = (rows, k) => rows.reduce((s, x) => s + x[k], 0);
   return (
     <div>
-      <Range v={v} set={set} />
+      <Range v={v} set={set} onRefresh={r.reload} loading={r.loading} />
       <ErrorBox error={r.error} />
       {d && (<>
         <div className="mb-2 flex gap-2 text-sm">
@@ -142,7 +144,7 @@ function Stock() {
   const r = useLoad(() => get('/reports/stock' + qs(v)), [v.from, v.to]);
   return (
     <div>
-      <Range v={v} set={set} />
+      <Range v={v} set={set} onRefresh={r.reload} loading={r.loading} />
       <ErrorBox error={r.error} />
       <p className="mb-2 rounded bg-sky-50 p-2 text-xs text-sky-800">Info saja: pembelian (masuk) dikurangi penjualan (keluar). Target sisa akhir 0. Sisa bukan 0 berarti ada susut, retur, atau transaksi yang belum dicatat. Satuan yang punya konversi kg (mis. ikat = 15 kg) dihitung dalam kg.</p>
       {r.data && (
@@ -175,7 +177,7 @@ function QtyCheck() {
   const d = r.data;
   return (
     <div>
-      <Range v={v} set={set} />
+      <Range v={v} set={set} onRefresh={r.reload} loading={r.loading} />
       {d && !d.inApg && d.rows.length > 0 && (
         <div className="mb-3">
           <button className="btn-ghost" onClick={() => downloadXlsx(`Cek Qty Beli-Jual ${v.from}..${v.to}.xlsx`, [{

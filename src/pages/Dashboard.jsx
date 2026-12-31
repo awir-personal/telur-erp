@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { get, qs } from '../api';
-import { ErrorBox, PageTitle, useAuth, useLoad } from '../components/ui';
+import { ErrorBox, PageTitle, RefreshButton, useAuth, useAutoReload, useLoad } from '../components/ui';
 import { firstOfMonth, qty, rp, tgl, today } from '../format';
 
 function Stat({ label, value, sub, to, tone = '' }) {
@@ -34,6 +34,7 @@ function ProductRecap() {
   const [range, setRange] = useState({ from: firstOfMonth(), to: today() });
   const [off, setOff] = useState(() => new Set()); // produk yang di-non-aktifkan (default: kosong = semua terpilih)
   const pq = useLoad(() => get('/dashboard/product-qty' + qs(range)), [range.from, range.to]);
+  useAutoReload(pq.reload);
   const rows = pq.data?.rows || [];
   const toggle = (k) => setOff((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
 
@@ -46,7 +47,10 @@ function ProductRecap() {
     <div className="card">
       <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
         <h3 className="font-semibold">Rekap qty produk terjual</h3>
-        <DateRange value={range} onChange={setRange} />
+        <div className="flex items-end gap-2">
+          <DateRange value={range} onChange={setRange} />
+          <RefreshButton loading={pq.loading} onClick={pq.reload} />
+        </div>
       </div>
       {pq.error ? <ErrorBox error={pq.error} />
         : pq.loading && !pq.data ? <p className="text-sm text-slate-500">Memuat…</p>
@@ -98,6 +102,7 @@ export default function Dashboard() {
   const { perms } = useAuth();
   const [kpi, setKpi] = useState({ from: firstOfMonth(), to: today() });
   const d = useLoad(() => get('/dashboard' + qs(kpi)), [kpi.from, kpi.to]);
+  useAutoReload(d.reload);
   if (d.error) return <ErrorBox error={d.error} />;
   if (!d.data) return <p className="text-sm text-slate-500">Memuat…</p>;
   const x = d.data;
@@ -122,6 +127,7 @@ export default function Dashboard() {
         <div className="flex items-end gap-2">
           <span className="pb-1.5 text-xs text-slate-500">KPI periode:</span>
           <DateRange value={kpi} onChange={setKpi} />
+          <RefreshButton loading={d.loading} onClick={d.reload} />
         </div>
       </div>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

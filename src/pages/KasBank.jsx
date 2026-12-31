@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { del, get, post, put, qs } from '../api';
-import { ErrorBox, Field, Modal, NumInput, PageTitle, useAction, useAuth, useLoad } from '../components/ui';
+import { ErrorBox, Field, Modal, NumInput, PageTitle, RefreshButton, useAction, useAuth, useLoad } from '../components/ui';
 import { useConfirm } from '../lib/confirm';
 import { downloadXlsx, xlDate } from '../lib/excel';
 import { firstOfMonth, rp, tgl, today } from '../format';
@@ -62,7 +62,10 @@ function Saldo() {
 
   return (
     <div className="space-y-3">
-      <label className="inline-block"><span className="lbl">Saldo per tanggal</span><input type="date" className="inp" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></label>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="inline-block"><span className="lbl">Saldo per tanggal</span><input type="date" className="inp" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></label>
+        <RefreshButton loading={bal.loading || led.loading} onClick={() => { bal.reload(); if (acc) led.reload(); }} />
+      </div>
       <ErrorBox error={bal.error} />
       {b && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -130,6 +133,7 @@ function Txns() {
         <label><span className="lbl">Dari</span><input type="date" className="inp" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></label>
         <label><span className="lbl">Sampai</span><input type="date" className="inp" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></label>
         <label><span className="lbl">Jenis</span><select className="inp" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}><option value="">Semua</option>{Object.entries(KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        <RefreshButton loading={list.loading} onClick={list.reload} />
         {perms['kas.insert'] && <button className="btn-primary ml-auto" onClick={() => setEdit({ date: today(), kind: 'biaya', account_id: '', to_account_id: '', category_id: '', amount: '', reference: '', note: '' })}>+ Catat transaksi</button>}
       </div>
       <ErrorBox error={list.error || a.error} />

@@ -1,7 +1,7 @@
 // Rekonsiliasi bank: impor mutasi (BCA/BNI/Mandiri/Arus Kas/manual) → cocokkan dengan transaksi sistem.
 import React, { useState } from 'react';
 import { del, get, post, qs } from '../api';
-import { ErrorBox, Field, Modal, PageTitle, useAction, useAuth, useLoad } from '../components/ui';
+import { ErrorBox, Field, Modal, PageTitle, RefreshButton, useAction, useAuth, useLoad } from '../components/ui';
 import { useConfirm } from '../lib/confirm';
 import { rp, tgl } from '../format';
 
@@ -33,6 +33,7 @@ export default function Recon({ embedded = false }) {
         </label>
         {acc && perms['rekon.insert'] && <button className="btn-primary" onClick={() => setShowImport(true)}>⬆ Impor mutasi</button>}
         {acc && perms['rekon.update'] && <button className="btn-ghost" onClick={async () => { await post('/recon/auto-match', { account_id: acc }); reload(); }}>Cocokkan otomatis</button>}
+        {acc && <RefreshButton loading={summary.loading || lines.loading} onClick={reload} />}
       </div>
       {!acc && <p className="text-sm text-slate-500">Pilih rekening, lalu impor file mutasi dari internet banking (BCA, BNI, Mandiri) atau file Laporan Arus Kas.</p>}
       <ErrorBox error={summary.error || lines.error} />

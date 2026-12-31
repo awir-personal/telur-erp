@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { del, get, post, put, qs } from '../api';
-import { ErrorBox, NumInput, PageTitle, StatusBadge, useAuth, useLoad } from '../components/ui';
+import { ErrorBox, NumInput, PageTitle, RefreshButton, StatusBadge, useAuth, useAutoReload, useLoad } from '../components/ui';
 import { firstOfMonth, qty, rp, tgl, today } from '../format';
 import { downloadXlsx } from '../lib/excel';
 import { invoiceSheetSpec } from '../lib/sheetExport';
@@ -170,6 +170,13 @@ export default function InvoicesPage({ kind }) {
   const [newErr, setNewErr] = useState(null);
   const [newSaving, setNewSaving] = useState(false);
   const partyByName = useMemo(() => new Map((parties.data || []).map((p) => [p.name.trim().toLowerCase(), p.id])), [parties.data]);
+  // Auto-refresh ditahan saat user sedang bekerja di daftar: ada draft edit sel, baris tercentang,
+  // sedang menyimpan, atau sedang mengetik baris baru — supaya ketikan/pilihan tak tertimpa muat ulang.
+  const editingRows = Object.values(edits).some((row) => row && Object.keys(row).length > 0);
+  const savingRows = Object.values(saving).some(Boolean);
+  const typingNew = !!nw.party || Object.keys(nw.cells).length > 0;
+  const busyEditing = editingRows || savingRows || newSaving || typingNew || sel.size > 0;
+  useAutoReload(list.reload, busyEditing);
   const setNwCell = (itemId, patch) => setNw((x) => ({ ...x, cells: { ...x.cells, [itemId]: { ...(x.cells[itemId] || {}), ...patch } } }));
   const newTotal = useMemo(() => cols.reduce((s, c) => { const v = nw.cells[c.id] || {}; return s + (Number(v.qty) || 0) * (Number(v.price) || 0); }, 0), [nw, cols]);
   const saveNew = () => {
@@ -210,6 +217,7 @@ export default function InvoicesPage({ kind }) {
   return (
     <div>
       <PageTitle right={<>
+        <RefreshButton loading={list.loading} onClick={list.reload} />
         <button className={hfActive ? 'btn-primary' : 'btn-ghost'} onClick={() => setShowFilters((v) => !v)} title="Sort & filter per-kolom di header (bisa gabung beberapa)">🔎 Filter{hfActive ? ' •' : ''}</button>
         <button className="btn-ghost" onClick={exportExcel} disabled={!rows.length}>⬇ Excel</button>
         {!isSale && company?.id !== 1 && perms['pembelian.insert'] && perms['penjualan.insert'] && <button className="btn-ghost" onClick={() => setPullOpen(true)} title="Salin penjualan APG ke customer bertanda Pembelian GTA menjadi nota pembelian dari APG / Farm">⇩ Tarik dari APG</button>}

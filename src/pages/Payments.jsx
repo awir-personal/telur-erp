@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { get, qs } from '../api';
 import PaymentForm from '../components/PaymentForm';
-import { ErrorBox, PageTitle, useAuth, useLoad } from '../components/ui';
+import { ErrorBox, PageTitle, RefreshButton, useAuth, useAutoReload, useLoad } from '../components/ui';
 import { METHOD, firstOfMonth, rp, tgl, today } from '../format';
 
 // `embedded` = dirender sebagai tab di dalam Kas & Bank (sejak v5.3): pakai header ringkas, bukan judul halaman penuh.
@@ -12,18 +12,20 @@ export default function PaymentsPage({ kind, embedded }) {
   const [f, setF] = useState({ from: firstOfMonth(), to: today(), unallocated: '' });
   const [modal, setModal] = useState(null);
   const list = useLoad(() => get('/payments' + qs({ kind, ...f })), [kind, f.from, f.to, f.unallocated]);
+  useAutoReload(list.reload, !!modal); // tahan saat form catat pembayaran terbuka
   const rows = list.data || [];
   const addBtn = perms[`${PAY}.insert`] && <button className="btn-primary" onClick={() => setModal({})}>+ {isSale ? 'Catat uang masuk' : 'Catat uang keluar'}</button>;
+  const refreshBtn = <RefreshButton loading={list.loading} onClick={list.reload} />;
 
   return (
     <div>
       {embedded ? (
         <div className="mb-3 flex items-center justify-between gap-2">
           <p className="text-sm text-slate-500">{isSale ? 'Pembayaran dari customer' : 'Pembayaran ke supplier'}</p>
-          {addBtn}
+          <div className="flex items-center gap-2">{refreshBtn}{addBtn}</div>
         </div>
       ) : (
-        <PageTitle right={addBtn}>
+        <PageTitle right={<>{refreshBtn}{addBtn}</>}>
           {isSale ? 'Uang Masuk' : 'Uang Keluar'} <span className="text-sm font-normal text-slate-500">{isSale ? 'dari customer' : 'ke supplier'}</span>
         </PageTitle>
       )}

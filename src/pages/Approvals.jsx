@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { get, post } from '../api';
-import { ErrorBox, PageTitle, useAuth, useLoad, useAction } from '../components/ui';
+import { ErrorBox, PageTitle, RefreshButton, useAuth, useAutoReload, useLoad, useAction } from '../components/ui';
 import { rp, tgl } from '../format';
 
 const KIND = { sale: 'Penjualan', purchase: 'Pembelian' };
@@ -36,6 +36,7 @@ function Queue({ title, hint, rows, actionLabel, onAct, busy }) {
 export default function ApprovalsPage() {
   const { perms } = useAuth();
   const q = useLoad(() => get('/approvals'), []);
+  useAutoReload(q.reload);
   const a = useAction();
 
   if (!perms['penjualan.approve'] && !perms['pembelian.approve'] && !perms['penjualan.release'] && !perms['pembelian.release']) return <ErrorBox error={{ message: 'Anda tidak punya akses ke persetujuan' }} />;
@@ -45,7 +46,7 @@ export default function ApprovalsPage() {
 
   return (
     <div className="space-y-3">
-      <PageTitle>Persetujuan</PageTitle>
+      <PageTitle right={<RefreshButton loading={q.loading} onClick={q.reload} />}>Persetujuan</PageTitle>
       <p className="rounded bg-sky-50 p-2 text-xs text-sky-800">Alur dokumen: <b>Admin buat → Manager setujui → CEO validasi (kunci)</b>. Setelah dikunci CEO, hanya CEO yang bisa mengubah. Setiap perubahan oleh Admin membatalkan persetujuan di atasnya (harus di-ACC ulang).</p>
       <ErrorBox error={a.error || q.error} />
       {x.canManager && (

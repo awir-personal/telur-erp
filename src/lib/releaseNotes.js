@@ -1,6 +1,10 @@
 // Catatan versi — bahasa sederhana untuk dibaca user biasa (klik badge versi di pojok kiri-bawah).
 // ATURAN RILIS: tiap rilis, tambahkan SATU entri baru di PALING ATAS (terbaru dulu), 1–3 poin singkat & non-teknis.
 export const RELEASE_NOTES = [
+  { v: '5.17.0', d: '31 Des 2026', notes: [
+    'Tombol "Muat ulang" + auto-refresh ringan — data yang diisi orang lain ikut tampil tanpa perlu buka ulang halaman.',
+    'Auto-refresh ditahan saat Anda sedang mengedit atau memilih baris, supaya ketikan/pilihan tak tertimpa.',
+  ] },
   { v: '5.16.0', d: '31 Des 2026', notes: [
     'Klik nomor versi di pojok kiri-bawah untuk melihat "Apa yang baru" (catatan tiap versi).',
     'Titik kecil muncul di nomor versi saat ada catatan baru yang belum Anda buka.',

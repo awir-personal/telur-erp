@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState, createContext, useContext } from 'react';
+import React, { useCallback, useEffect, useRef, useState, createContext, useContext } from 'react';
 import { parseNum, toInput, STATUS } from '../format';
 
 export const AuthCtx = createContext(null);
@@ -14,6 +14,32 @@ export function useLoad(fn, deps = []) {
   }, deps);
   useEffect(() => { run(); }, [run]);
   return { ...state, reload: run };
+}
+
+// v5.17 Auto-refresh ringan untuk data yang diisi orang lain. Memuat ulang diam-diam tiap `intervalMs`
+// HANYA saat tab terlihat dan TIDAK sedang `paused` (mis. user sedang mengedit) — supaya ketikan tak tertimpa.
+// Juga memuat ulang saat user kembali ke tab (visibilitychange). Dipakai bareng tombol "Muat ulang" manual.
+export const AUTO_REFRESH_MS = 45000;
+export function useAutoReload(reload, paused = false, intervalMs = AUTO_REFRESH_MS) {
+  const reloadRef = useRef(reload); reloadRef.current = reload;
+  const pausedRef = useRef(paused); pausedRef.current = paused;
+  useEffect(() => {
+    const canRun = () => (typeof document === 'undefined' || document.visibilityState === 'visible') && !pausedRef.current;
+    const tick = () => { if (canRun()) reloadRef.current(); };
+    const id = setInterval(tick, intervalMs);
+    document.addEventListener('visibilitychange', tick);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', tick); };
+  }, [intervalMs]);
+}
+
+// Tombol "Muat ulang" manual. Ikon berputar saat sedang memuat.
+export function RefreshButton({ loading, onClick, className = '' }) {
+  return (
+    <button type="button" onClick={onClick} disabled={loading} title="Muat ulang data sekarang"
+      className={`btn-ghost whitespace-nowrap text-xs ${className}`}>
+      <span className={`inline-block ${loading ? 'animate-spin' : ''}`}>⟳</span> {loading ? 'Memuat…' : 'Muat ulang'}
+    </button>
+  );
 }
 
 export function Field({ label, children, className = '' }) {
