@@ -121,6 +121,25 @@ function itemsOf(inv) {
   return m;
 }
 
+// Rekap qty terjual per produk (dashboard). Kelompok per nama produk + satuan asli baris.
+//   qty = jumlah dalam satuan baris (mis. 10 peti), kg = konversi kg (pakai kg_per_unit,
+//   atau qty apa adanya bila satuan sudah kg). from/to opsional = saring tanggal invoice [from,to].
+function productQtyRows(sales, from, to) {
+  const m = new Map();
+  for (const inv of sales || []) {
+    if (from && inv.date < from) continue;
+    if (to && inv.date > to) continue;
+    for (const l of inv.lines || []) {
+      const item = l.item_name || '', unit = l.unit_name || '', key = `${item}\u0000${unit}`;
+      const e = m.get(key) || { item, unit, qty: 0, kg: 0 };
+      e.qty = round2(e.qty + Number(l.qty || 0));
+      e.kg = round2(e.kg + qtyKg(l));
+      m.set(key, e);
+    }
+  }
+  return [...m.values()].sort((a, b) => b.kg - a.kg || b.qty - a.qty);
+}
+
 // opts (semua bisa diatur user, default = aturan v5.11):
 //   tolKg      selisih |kg| ≤ ini dianggap "cocok" (default 0,01)
 //   tolPct     ATAU ≤ tolPct% dari "seharusnya" (diambil yang terbesar; default 0 = tak dipakai)
@@ -207,7 +226,7 @@ function qtyCheckRows(sales, purchases, opts = {}) {
   return { rows, orphanSales, orphanPurchases, totals };
 }
 
-module.exports = { round2, EPS, WRITEOFF_APPROVAL_LIMIT, lineTotal, summarize, addDays, daysBetween, agingBucket, AGING_BUCKETS, parseNumber, parseDate, qtyCheckRows };
+module.exports = { round2, EPS, WRITEOFF_APPROVAL_LIMIT, lineTotal, summarize, addDays, daysBetween, agingBucket, AGING_BUCKETS, parseNumber, parseDate, qtyCheckRows, productQtyRows };
 
 // Tanggal hari ini menurut WIB (server Railway berjalan di UTC).
 const todayWIB = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });

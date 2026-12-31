@@ -405,3 +405,31 @@ test('qtyCheckRows: hint pasangan orphan dalam jendela tanggal', () => {
   // Jendela lebih lebar menangkap P8 juga.
   assert.equal(C.qtyCheckRows(sales, purchases, { dateWindow: 15 }).orphanSales[0].hints.length, 2);
 });
+
+// v5.15: rekap qty produk terjual (dashboard). Kelompok per produk+satuan, qty mentah + konversi kg, filter tanggal.
+test('productQtyRows: kelompok per produk, qty mentah + kg, filter tanggal, urut kg desc', () => {
+  const L = (item, qty, kg_per_unit = null, unit_name = 'kg') => ({ item_name: item, unit_name, kg_per_unit, qty });
+  const sales = [
+    { date: '2026-08-05', lines: [L('Telor Curah', 100), L('Telor Omega', 3, 15, 'peti')] }, // curah 100 kg, omega 3 peti = 45 kg
+    { date: '2026-08-20', lines: [L('Telor Curah', 50)] }, // curah +50 kg
+    { date: '2026-09-01', lines: [L('Telor Curah', 999)] }, // di luar rentang => diabaikan
+  ];
+  const rows = C.productQtyRows(sales, '2026-08-01', '2026-08-31');
+  const by = Object.fromEntries(rows.map((r) => [r.item, r]));
+  assert.equal(by['Telor Curah'].qty, 150); // 100 + 50 (999 di luar rentang)
+  assert.equal(by['Telor Curah'].kg, 150); // satuan kg, kg_per_unit null => qty apa adanya
+  assert.equal(by['Telor Omega'].qty, 3); // qty mentah dalam peti
+  assert.equal(by['Telor Omega'].kg, 45); // 3 × 15 kg (mutasi: lupa konversi -> 3)
+  assert.equal(by['Telor Omega'].unit, 'peti');
+  assert.equal(rows[0].item, 'Telor Curah'); // urut kg desc: 150 sebelum 45
+  assert.equal(rows[1].item, 'Telor Omega');
+});
+
+test('productQtyRows: produk sama beda satuan = baris terpisah', () => {
+  const L = (item, qty, kg_per_unit, unit_name) => ({ item_name: item, unit_name, kg_per_unit, qty });
+  const sales = [{ date: '2026-08-10', lines: [L('Telor Curah', 10, null, 'kg'), L('Telor Curah', 2, 15, 'peti')] }];
+  const rows = C.productQtyRows(sales); // tanpa from/to = semua
+  assert.equal(rows.length, 2); // kg & peti dipisah
+  assert.equal(rows.find((r) => r.unit === 'kg').kg, 10);
+  assert.equal(rows.find((r) => r.unit === 'peti').kg, 30); // 2 × 15
+});

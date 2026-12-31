@@ -638,7 +638,7 @@ test('v4 multi-perusahaan: GTA punya pembukuan sendiri, data & laporan APG tidak
   const plG = await ok(G('GET', `/reports/profit-loss${R}`));
   assert.deepEqual([plG.sales, plG.purchases, plG.totalExp], [2430000, 2500000, 15000]);
   const dG = await ok(G('GET', '/dashboard?today=2099-05-02'));
-  assert.deepEqual([dG.salesToday.total, dG.cash.map((c) => c.name)], [2430000, ['Kas Tunai', 'BCA']]);
+  assert.deepEqual([dG.salesRange.total, dG.cash.map((c) => c.name)], [2430000, ['Kas Tunai', 'BCA']]); // v5.15: KPI pakai rentang (default awal bulan s/d 'today')
   assert.equal(dG.todo.unallocatedSale, 250000);
   assert.deepEqual((await ok(G('GET', '/invoices?kind=sale'))).map((i) => i.number), ['1']);
   assert.equal((await ok(G('GET', '/settings'))).company_name, 'PT Gudang Telur Anugrah (uji)');
@@ -991,4 +991,25 @@ test('v5.14 Cek Qty lanjutan: toleransi dari setelan (clamp), & justifikasi "sud
   d = await ok(QG('GET', `/reports/qty-check${R}`));
   assert.equal(findRow(d).acknowledged, false);
   assert.equal(d.totals.beda, beda0, 'baris kembali dihitung beda setelah justifikasi dihapus');
+});
+
+// v5.15: rekap qty produk di dashboard — filter tanggal sendiri, penjualan saja, gated dashboard.view.
+test('v5.15 Rekap qty produk (dashboard): penjualan dijumlah per produk, filter tanggal, abaikan pembelian', async () => {
+  const cst = (await ok(call('POST', '/parties', { kind: 'customer', name: 'PQ Cust 2097' }, S.admin))).id;
+  const sale = (date, qty) => call('POST', '/invoices', { kind: 'sale', date, party_id: cst, lines: [{ item_id: S.curah, unit_id: S.kg, qty, price: 1 }] }, S.admin);
+  await ok(sale('2097-03-10', 40));
+  await ok(sale('2097-03-20', 37));
+  await ok(sale('2097-04-05', 1000)); // di luar rentang Maret → diabaikan
+  // Pembelian Telor Curah di Maret tidak boleh ikut dihitung (penjualan saja).
+  await ok(call('POST', '/invoices', { kind: 'purchase', date: '2097-03-15', party_id: S.supp, lines: [{ item_id: S.curah, unit_id: S.kg, qty: 500, price: 1 }] }, S.admin));
+
+  const d = await ok(call('GET', '/dashboard/product-qty?from=2097-03-01&to=2097-03-31', null, S.master));
+  const curah = d.rows.find((r) => r.item === 'Telor Curah');
+  assert.ok(curah, 'produk Telor Curah muncul di rekap');
+  assert.equal(curah.qty, 77, '40 + 37 (April di luar rentang, pembelian tak dihitung)');
+  // Filter tanggal lepas dari KPI: rentang April memberi qty berbeda.
+  const apr = await ok(call('GET', '/dashboard/product-qty?from=2097-04-01&to=2097-04-30', null, S.master));
+  assert.equal(apr.rows.find((r) => r.item === 'Telor Curah').qty, 1000);
+  // Gated: admin kehilangan dashboard.view (v5.5.0) → 403.
+  assert.equal((await call('GET', '/dashboard/product-qty', null, S.admin)).status, 403);
 });

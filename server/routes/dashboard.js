@@ -1,6 +1,6 @@
 // Ringkasan halaman awal: angka penjualan, piutang/hutang, hal yang perlu ditindaklanjuti, saldo kas.
 const express = require('express');
-const { round2, todayWIB, addDays, daysBetween } = require('../calc');
+const { round2, todayWIB, addDays, daysBetween, productQtyRows } = require('../calc');
 const { loadInvoices } = require('../lib');
 const { can, requirePerm } = require('../auth');
 const { movements, balanceOf } = require('./cash');
@@ -12,12 +12,15 @@ module.exports = function dashboardRoutes(pool) {
 
   r.get('/dashboard', requirePerm('dashboard.view'), async (req, res) => {
     const today = req.query.today || todayWIB();
-    const month = today.slice(0, 8) + '01';
+    // Jendela tanggal KPI (Penjualan + Margin) bisa diatur user; default = awal bulan s/d hari ini.
+    // Angka "saat ini" (piutang, hutang, kas, perlu ditindaklanjuti) tetap snapshot hari ini, tidak ikut filter.
+    const to = req.query.to || today;
+    const from = req.query.from || (to.slice(0, 8) + '01');
     const sales = await loadInvoices(pool, req.cid, 'i.kind = "sale"');
     const buys = await loadInvoices(pool, req.cid, 'i.kind = "purchase"');
 
-    const inMonth = sales.filter((i) => i.date >= month && i.date <= today);
-    const costed = inMonth.flatMap((i) => i.lines).filter((l) => l.cost_price != null);
+    const inRange = sales.filter((i) => i.date >= from && i.date <= to);
+    const costed = inRange.flatMap((i) => i.lines).filter((l) => l.cost_price != null);
     const openSales = sales.filter((i) => i.outstanding > 0.004);
     const overdue = openSales.filter((i) => i.due_date < today);
     const openBuys = buys.filter((i) => i.outstanding > 0.004);
@@ -47,12 +50,12 @@ module.exports = function dashboardRoutes(pool) {
 
     res.json({
       today,
-      salesToday: { total: sum(sales.filter((i) => i.date === today), (i) => i.total), count: sales.filter((i) => i.date === today).length },
-      salesMonth: { total: sum(inMonth, (i) => i.total), count: inMonth.length },
-      marginMonth: {
+      kpi: { from, to },
+      salesRange: { total: sum(inRange, (i) => i.total), count: inRange.length },
+      marginRange: {
         margin: sum(costed, (l) => l.qty * (l.price - l.cost_price)),
         salesCosted: sum(costed, (l) => l.qty * l.price),
-        missingCost: inMonth.flatMap((i) => i.lines).length - costed.length,
+        missingCost: inRange.flatMap((i) => i.lines).length - costed.length,
       },
       receivable: { total: sum(openSales, (i) => i.outstanding), overdue: sum(overdue, (i) => i.outstanding), overdueCount: overdue.length },
       payable: {
@@ -74,6 +77,14 @@ module.exports = function dashboardRoutes(pool) {
       approvals: { manager: awaitingManager, ceo: awaitingCeo },
       lastBackupAt: setting?.v || null,
     });
+  });
+
+  // Rekap qty produk terjual, filter tanggal sendiri (lepas dari filter KPI). Penjualan saja.
+  r.get('/dashboard/product-qty', requirePerm('dashboard.view'), async (req, res) => {
+    const to = req.query.to || todayWIB();
+    const from = req.query.from || (to.slice(0, 8) + '01');
+    const sales = await loadInvoices(pool, req.cid, 'i.kind = "sale"');
+    res.json({ from, to, rows: productQtyRows(sales, from, to) });
   });
 
   return r;

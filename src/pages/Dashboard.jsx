@@ -1,8 +1,8 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { get } from '../api';
+import { get, qs } from '../api';
 import { ErrorBox, PageTitle, useAuth, useLoad } from '../components/ui';
-import { rp, tgl } from '../format';
+import { firstOfMonth, qty, rp, tgl, today } from '../format';
 
 function Stat({ label, value, sub, to, tone = '' }) {
   const body = (
@@ -15,9 +15,89 @@ function Stat({ label, value, sub, to, tone = '' }) {
   return to ? <Link to={to}>{body}</Link> : body;
 }
 
+// Dari–Sampai ringkas untuk sebuah filter tanggal.
+function DateRange({ value, onChange }) {
+  return (
+    <div className="flex flex-wrap items-end gap-2">
+      <label className="text-xs"><span className="lbl">Dari</span>
+        <input type="date" className="inp" value={value.from} max={value.to} onChange={(e) => onChange({ ...value, from: e.target.value })} /></label>
+      <label className="text-xs"><span className="lbl">Sampai</span>
+        <input type="date" className="inp" value={value.to} min={value.from} onChange={(e) => onChange({ ...value, to: e.target.value })} /></label>
+    </div>
+  );
+}
+
+const pkey = (x) => `${x.item}\u0000${x.unit}`;
+
+// Rekap qty produk terjual dengan filter tanggal sendiri + pilih produk (default semua).
+function ProductRecap() {
+  const [range, setRange] = useState({ from: firstOfMonth(), to: today() });
+  const [off, setOff] = useState(() => new Set()); // produk yang di-non-aktifkan (default: kosong = semua terpilih)
+  const pq = useLoad(() => get('/dashboard/product-qty' + qs(range)), [range.from, range.to]);
+  const rows = pq.data?.rows || [];
+  const toggle = (k) => setOff((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
+
+  const picked = useMemo(() => rows.filter((x) => !off.has(pkey(x))), [rows, off]);
+  const totalKg = picked.reduce((s, x) => s + x.kg, 0);
+  const units = [...new Set(picked.map((x) => x.unit))];
+  const totalQty = units.length === 1 ? picked.reduce((s, x) => s + x.qty, 0) : null; // qty beda satuan tak bisa dijumlah
+
+  return (
+    <div className="card">
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+        <h3 className="font-semibold">Rekap qty produk terjual</h3>
+        <DateRange value={range} onChange={setRange} />
+      </div>
+      {pq.error ? <ErrorBox error={pq.error} />
+        : pq.loading && !pq.data ? <p className="text-sm text-slate-500">Memuat…</p>
+        : !rows.length ? <p className="text-sm text-slate-500">Tidak ada penjualan pada rentang ini.</p>
+        : (
+          <>
+            <div className="mb-2 flex gap-3 text-xs">
+              <button className="text-sky-700 underline" onClick={() => setOff(new Set())}>Pilih semua</button>
+              <button className="text-sky-700 underline" onClick={() => setOff(new Set(rows.map(pkey)))}>Kosongkan</button>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-slate-500">
+                    <th className="w-8 py-1"></th><th className="py-1">Produk</th>
+                    <th className="py-1 text-right">Qty</th><th className="py-1 text-right">Kg</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((x) => {
+                    const k = pkey(x); const on = !off.has(k);
+                    return (
+                      <tr key={k} className={`border-t border-slate-200 ${on ? '' : 'text-slate-400'}`}>
+                        <td className="py-1"><input type="checkbox" checked={on} onChange={() => toggle(k)} /></td>
+                        <td className="py-1">{x.item}</td>
+                        <td className="py-1 text-right">{qty(x.qty)} <span className="text-xs text-slate-400">{x.unit}</span></td>
+                        <td className="py-1 text-right">{qty(x.kg)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-slate-300 font-bold">
+                    <td></td>
+                    <td className="py-1">Total terpilih ({picked.length}/{rows.length})</td>
+                    <td className="py-1 text-right">{totalQty == null ? <span className="text-xs font-normal text-slate-400">beda satuan</span> : `${qty(totalQty)} ${units[0]}`}</td>
+                    <td className="py-1 text-right">{qty(totalKg)} <span className="text-xs font-normal text-slate-500">kg</span></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </>
+        )}
+    </div>
+  );
+}
+
 export default function Dashboard() {
   const { perms } = useAuth();
-  const d = useLoad(() => get('/dashboard'), []);
+  const [kpi, setKpi] = useState({ from: firstOfMonth(), to: today() });
+  const d = useLoad(() => get('/dashboard' + qs(kpi)), [kpi.from, kpi.to]);
   if (d.error) return <ErrorBox error={d.error} />;
   if (!d.data) return <p className="text-sm text-slate-500">Memuat…</p>;
   const x = d.data;
@@ -37,15 +117,23 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-4">
-      <PageTitle>Dashboard <span className="text-sm font-normal text-slate-500">· {tgl(x.today)}</span></PageTitle>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Penjualan hari ini" value={rp(x.salesToday.total)} sub={`${x.salesToday.count} invoice`} to="/penjualan" />
-        <Stat label="Penjualan bulan ini" value={rp(x.salesMonth.total)} sub={`${x.salesMonth.count} invoice`} to="/penjualan" />
-        <Stat label="Margin bulan ini" value={rp(x.marginMonth.margin)}
-          sub={x.marginMonth.missingCost ? `${x.marginMonth.missingCost} baris belum ada harga beli` : 'semua baris ada harga beli'} to="/laporan" tone={x.marginMonth.margin < 0 ? 'text-red-600' : 'text-green-700'} />
-        <Stat label="Piutang" value={rp(x.receivable.total)} sub={`lewat jatuh tempo: ${rp(x.receivable.overdue)} (${x.receivable.overdueCount} inv)`} to="/laporan"
-          tone={x.receivable.overdue > 0 ? 'text-red-600' : ''} />
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <PageTitle>Dashboard <span className="text-sm font-normal text-slate-500">· {tgl(x.today)}</span></PageTitle>
+        <div className="flex items-end gap-2">
+          <span className="pb-1.5 text-xs text-slate-500">KPI periode:</span>
+          <DateRange value={kpi} onChange={setKpi} />
+        </div>
       </div>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Penjualan (periode)" value={rp(x.salesRange.total)} sub={`${x.salesRange.count} invoice`} to="/penjualan" />
+        <Stat label="Margin (periode)" value={rp(x.marginRange.margin)}
+          sub={x.marginRange.missingCost ? `${x.marginRange.missingCost} baris belum ada harga beli` : 'semua baris ada harga beli'} to="/laporan" tone={x.marginRange.margin < 0 ? 'text-red-600' : 'text-green-700'} />
+        <Stat label="Piutang (saat ini)" value={rp(x.receivable.total)} sub={`lewat jatuh tempo: ${rp(x.receivable.overdue)} (${x.receivable.overdueCount} inv)`} to="/laporan"
+          tone={x.receivable.overdue > 0 ? 'text-red-600' : ''} />
+        <Stat label="Hutang supplier (saat ini)" value={rp(x.payable.total)} sub={x.payable.dueSoonCount > 0 ? `jatuh tempo ≤7 hari: ${rp(x.payable.dueSoon)}` : 'tidak ada yang mendekati jatuh tempo'} to="/laporan" />
+      </div>
+
+      <ProductRecap />
 
       <div className="grid gap-3 lg:grid-cols-3">
         <div className="card lg:col-span-2">
