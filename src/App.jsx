@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { get, post, getToken, setToken, setUnauthorizedHandler, scheduleAutoLogout, getCompany, setCompany, getActAs, setActAs } from './api';
-import { AuthCtx } from './components/ui';
+import { AuthCtx, Modal } from './components/ui';
 import { ThemeToggle, formatVersion } from './lib/theme';
+import { RELEASE_NOTES } from './lib/releaseNotes';
 import { LoginPage, ForcedChangePin } from './pages/Login';
 import InvoicesPage from './pages/Invoices';
 import InvoiceForm from './pages/InvoiceForm';
@@ -24,8 +25,46 @@ const ROLE = { master: 'Master', admin: 'Admin', finance: 'Finance' };
 // Versi di pojok kiri bawah, format vX.Y — sama seperti semua app lain.
 // Dulu dibaca dari /api/version: server lama yang belum punya endpoint itu menjawab 401 → tampil "v?"
 // dan bisa memicu logout. Sekarang versi ditanam saat build (vite.config.js → __APP_VERSION__).
+// v5.16: badge bisa diklik → popup "Apa yang baru" (catatan versi sederhana). Titik halus muncul
+// bila ada versi yang catatannya belum pernah dibuka user ini (disimpan di localStorage).
+const SEEN_RELEASE_KEY = 'telur_erp_seen_release';
+const latestRelease = RELEASE_NOTES[0]?.v || '';
+const readSeenRelease = () => { try { return localStorage.getItem(SEEN_RELEASE_KEY) || ''; } catch { return ''; } };
 export function VersionFooter() {
-  return <div className="no-print pointer-events-none fixed bottom-2 left-3 select-none text-[11px] text-slate-400 dark:text-slate-600">{formatVersion(__APP_VERSION__)}</div>;
+  const [open, setOpen] = useState(false);
+  const [seen, setSeen] = useState(readSeenRelease);
+  const hasNew = !!latestRelease && seen !== latestRelease;
+  const openNotes = () => {
+    setOpen(true);
+    try { localStorage.setItem(SEEN_RELEASE_KEY, latestRelease); } catch { /* abaikan */ }
+    setSeen(latestRelease);
+  };
+  return (
+    <>
+      <button type="button" onClick={openNotes} title="Lihat catatan versi"
+        className="no-print fixed bottom-2 left-3 z-20 select-none text-[11px] text-slate-400 hover:text-slate-600 hover:underline dark:text-slate-600 dark:hover:text-slate-300">
+        {formatVersion(__APP_VERSION__)}
+        {hasNew && <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-brand-500 align-middle" aria-label="Ada catatan versi baru" />}
+      </button>
+      {open && (
+        <Modal title="Apa yang baru" onClose={() => setOpen(false)}>
+          <div className="max-h-[60vh] space-y-4 overflow-y-auto pr-1 text-sm">
+            {RELEASE_NOTES.map((r) => (
+              <div key={r.v}>
+                <div className="flex items-baseline gap-2">
+                  <span className="font-semibold text-slate-800">v{r.v}</span>
+                  <span className="text-xs text-slate-500">{r.d}</span>
+                </div>
+                <ul className="mt-1 list-disc space-y-0.5 pl-5 text-slate-700">
+                  {r.notes.map((n, i) => <li key={i}>{n}</li>)}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
+    </>
+  );
 }
 
 // v5.12 Indikator "siapa sedang online" di header. Heartbeat tiap 45 dtk ke /presence/ping (ping + ambil daftar
