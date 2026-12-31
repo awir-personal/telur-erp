@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Panduan Penggunaan — Telur ERP</title>
+<style>
+  :root{
+    --ink:#1f2937; --muted:#6b7280; --line:#e5e7eb; --bg:#ffffff; --soft:#f8fafc;
+    --brand:#0f766e; --brand-soft:#ccfbf1; --accent:#c2410c;
+    --tip:#ecfdf5; --tip-b:#6ee7b7; --warn:#fef2f2; --warn-b:#fca5a5; --note:#eff6ff; --note-b:#93c5fd;
+    --radius:10px;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:var(--soft);line-height:1.6;font-size:16px}
+  a{color:var(--brand)}
+  .hero{background:linear-gradient(100deg,#0f766e,#115e59);color:#fff;padding:22px 28px}
+  .hero h1{margin:0 0 4px;font-size:22px}
+  .hero p{margin:0;opacity:.9;font-size:14px}
+  .toolbar{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#fff;border-bottom:1px solid var(--line);padding:10px 20px}
+  .toolbar .sp{flex:1}
+  .btn{cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:8px;padding:6px 12px;font-size:14px;font-weight:600}
+  .btn:hover{background:var(--soft)}
+  .seg{display:inline-flex;border:1px solid var(--brand);border-radius:8px;overflow:hidden}
+  .seg button{border:0;background:#fff;color:var(--brand);padding:6px 12px;font-size:14px;font-weight:700;cursor:pointer}
+  .seg button.on{background:var(--brand);color:#fff}
+  .wrap{display:grid;grid-template-columns:260px 1fr;gap:0;max-width:1150px;margin:0 auto;background:var(--bg)}
+  nav.toc{border-right:1px solid var(--line);padding:18px 14px;position:sticky;top:53px;align-self:start;max-height:calc(100vh - 53px);overflow:auto;font-size:13.5px}
+  nav.toc .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:14px 6px 4px}
+  nav.toc a{display:block;padding:5px 8px;border-radius:6px;color:#374151;text-decoration:none}
+  nav.toc a:hover{background:var(--brand-soft)}
+  main{padding:24px 30px 80px;min-width:0}
+  section{scroll-margin-top:64px;margin-bottom:30px}
+  h2{font-size:20px;border-bottom:2px solid var(--brand-soft);padding-bottom:6px;margin:8px 0 12px;color:#0b4f49}
+  h3{font-size:16px;margin:18px 0 6px;color:#134e4a}
+  p{margin:8px 0}
+  ol,ul{margin:8px 0 8px 2px;padding-left:22px}
+  li{margin:4px 0}
+  code,.kbd{background:#f1f5f9;border:1px solid var(--line);border-radius:5px;padding:1px 6px;font-size:13px;font-family:ui-monospace,Menlo,Consolas,monospace}
+  .callout{border:1px solid;border-radius:var(--radius);padding:10px 14px;margin:12px 0;font-size:14.5px}
+  .callout b{display:block;margin-bottom:2px}
+  .tip{background:var(--tip);border-color:var(--tip-b)}
+  .warn{background:var(--warn);border-color:var(--warn-b)}
+  .note{background:var(--note);border-color:var(--note-b)}
+  .badge{display:inline-block;background:var(--brand);color:#fff;border-radius:999px;font-size:11px;font-weight:700;padding:1px 9px;vertical-align:middle;margin-left:6px}
+  .pill{display:inline-block;background:#fff7ed;color:var(--accent);border:1px solid #fed7aa;border-radius:999px;font-size:11px;font-weight:700;padding:1px 9px;margin-left:6px}
+  table.g{border-collapse:collapse;width:100%;margin:10px 0;font-size:14px}
+  table.g th,table.g td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+  table.g th{background:var(--soft)}
+  .lead{color:var(--muted);font-size:14px;margin-top:0}
+  .step b{color:#0b4f49}
+  hr{border:0;border-top:1px dashed var(--line);margin:22px 0}
+  /* Mode praktis menyembunyikan bagian lengkap */
+  body.mode-praktis [data-tier="lengkap"]{display:none}
+  body.lock .seg{display:none}
+  body.embed .hero{display:none}
+  @media (max-width:820px){
+    .wrap{grid-template-columns:1fr}
+    nav.toc{position:static;max-height:none;border-right:0;border-bottom:1px solid var(--line)}
+  }
+  @media print{
+    .toolbar,nav.toc,.hero .noprint{display:none !important}
+    .wrap{display:block;max-width:none}
+    body{background:#fff;font-size:12pt}
+    .hero{color:#000;background:#fff;border-bottom:2px solid #000;padding:0 0 10px}
+    section{page-break-inside:auto}
+    h2{page-break-after:avoid}
+    .callout,table.g{page-break-inside:avoid}
+  }
+</style>
+</head>
+<body class="mode-praktis">
+  <div class="hero">
+    <h1>Panduan Penggunaan — Telur ERP</h1>
+    <p>Aplikasi pencatatan distribusi telur: penjualan, pembelian, pembayaran, piutang/hutang, kas &amp; bank, dan laporan. Panduan ini ditulis untuk pengguna awam, dari awal sampai akhir.</p>
+  </div>
+
+  <div class="toolbar">
+    <div class="seg" id="seg">
+      <button data-mode="praktis" class="on">📘 Panduan Praktis</button>
+      <button data-mode="lengkap">📗 Panduan Lengkap</button>
+    </div>
+    <div class="sp"></div>
+    <button class="btn" onclick="window.print()">🖨️ Cetak / Simpan PDF</button>
+  </div>
+
+  <div class="wrap">
+    <nav class="toc" id="toc"><!-- diisi otomatis --></nav>
+    <main id="main">
+
+      <section id="tentang">
+        <h2>1. Tentang aplikasi</h2>
+        <p class="lead">Baca bagian ini sekali supaya paham gambaran besarnya.</p>
+        <p><b>Telur ERP</b> adalah aplikasi web untuk mencatat seluruh kegiatan jual-beli telur sebuah usaha distribusi. Semua dibuka lewat browser (HP atau komputer) — tidak perlu memasang program.</p>
+        <p>Prinsip utamanya sederhana: <b>dokumen adalah sumber kebenaran.</b> Anda cukup mencatat <b>penjualan</b>, <b>pembelian</b>, dan <b>pembayaran</b> apa adanya. Dari situ aplikasi menghitung sendiri piutang (uang yang belum ditagih), hutang, sisa stok, margin, sampai laporan keuangan — Anda tidak perlu menghitung manual.</p>
+        <div class="callout tip"><b>Alur paling umum (hulu ke hilir)</b>
+          Masuk → pilih perusahaan → (sekali di awal) isi data master → catat penjualan/pembelian → catat pembayaran → minta persetujuan → lihat laporan → backup. Itu inti seluruh panduan ini.</div>
+      </section>
+
+      <section id="masuk">
+        <h2>2. Masuk &amp; keluar</h2>
+        <h3>Masuk (login)</h3>
+        <ol class="step">
+          <li>Buka alamat aplikasi di browser.</li>
+          <li>Ketik <b>Nama</b> Anda (persis seperti didaftarkan) dan <b>PIN</b> 6 angka.</li>
+          <li>Tekan <b>Masuk</b>.</li>
+        </ol>
+        <div class="callout note"><b>Login ulang setiap hari</b>
+          Demi keamanan, sesi otomatis berakhir pukul <b>00:00 WIB</b>. Jadi setiap hari Anda akan diminta masuk lagi. Ini normal.</div>
+        <h3>Lupa PIN</h3>
+        <p>PIN tidak bisa dilihat siapa pun (termasuk admin). Kalau lupa, minta <b>master user</b> (pemilik/pengelola) untuk <b>mereset</b> PIN Anda. Anda akan dapat PIN sementara, lalu diminta menggantinya saat masuk.</p>
+        <h3>Keluar</h3>
+        <p>Klik tombol <b>Keluar</b> di pojok kanan atas, terutama bila memakai perangkat bersama.</p>
+      </section>
+
+      <section id="tampilan">
+        <h2>3. Mengenal tampilan</h2>
+        <p>Bagian <b>atas (header)</b> selalu ada di setiap halaman:</p>
+        <ul>
+          <li><b>Pemilih perusahaan</b> (kiri atas) — mis. <code>APG · Distribusi Telur</code> atau <code>GTA · PT Gudang Telur Anugrah</code>. Warna header berubah per perusahaan supaya Anda tidak salah memasukkan data.</li>
+          <li><b>● (angka) online</b> — menampilkan siapa saja yang sedang memakai aplikasi (lihat bagian <a href="#online">Siapa sedang online</a>).</li>
+          <li><b>Nama &amp; peran Anda</b>, tombol <b>mode gelap/terang</b>, dan <b>Keluar</b>.</li>
+        </ul>
+        <p>Di <b>bawah header</b> ada <b>menu</b>: Dashboard, Penjualan, Pembelian, Kas &amp; Bank, Laporan, Persetujuan, Master, Import, User, Peran, Pengaturan. Menu yang muncul menyesuaikan <b>hak akses</b> Anda — jadi wajar bila tidak semua orang melihat menu yang sama.</p>
+        <div class="callout tip"><b>Dashboard</b> adalah halaman ringkasan: penjualan hari/bulan ini, piutang, hal yang perlu ditindaklanjuti, dan saldo kas.</div>
+      </section>
+
+      <section id="perusahaan">
+        <h2>4. Memilih perusahaan</h2>
+        <p>Aplikasi bisa menyimpan data <b>lebih dari satu perusahaan</b> (mis. APG dan GTA). Data tiap perusahaan <b>terpisah total</b> — penjualan, customer, laporan, semuanya milik perusahaan yang sedang dibuka.</p>
+        <ol class="step">
+          <li>Klik <b>pemilih perusahaan</b> di kiri atas.</li>
+          <li>Pilih perusahaan yang ingin dikerjakan.</li>
+        </ol>
+        <div class="callout warn"><b>Perhatikan warna header</b>
+          Sebelum input, pastikan Anda berada di perusahaan yang benar. Warna header yang berbeda adalah pengingatnya.</div>
+      </section>
+
+      <section id="master">
+        <h2>5. Menyiapkan data master (sekali di awal)</h2>
+        <p>Sebelum mencatat transaksi, isi dulu <b>data master</b> di menu <b>Master</b>. Ini cukup dilakukan sekali, lalu ditambah seperlunya.</p>
+        <table class="g">
+          <tr><th>Master</th><th>Isinya</th></tr>
+          <tr><td><b>Customer</b></td><td>Daftar pelanggan (yang membeli). Bisa diberi <b>termin</b> (jumlah hari jatuh tempo).</td></tr>
+          <tr><td><b>Supplier</b></td><td>Daftar pemasok (tempat Anda membeli).</td></tr>
+          <tr><td><b>Barang</b></td><td>Jenis telur/produk yang dijual-beli.</td></tr>
+          <tr><td><b>Satuan</b></td><td>Satuan jual, mis. <code>kg</code>, <code>peti</code>, <code>tray</code>. Satuan bisa punya konversi ke kg (mis. 1 peti = 15 kg).</td></tr>
+        </table>
+        <h3>Menambah data master</h3>
+        <ol class="step">
+          <li>Buka menu <b>Master</b>, pilih tab yang diinginkan (Customer/Supplier/Barang/Satuan).</li>
+          <li>Isi kolom yang tersedia (minimal <b>nama</b>), lalu <b>Simpan</b>.</li>
+        </ol>
+        <div class="callout tip"><b>Tidak perlu lengkap dulu</b>
+          Saat mencatat penjualan/pembelian, Anda bisa langsung mengetik nama customer/supplier baru pada barisnya — tanpa harus ke Master lebih dulu.</div>
+      </section>
+
+      <section id="penjualan">
+        <h2>6. Mencatat Penjualan</h2>
+        <p>Menu <b>Penjualan</b> berbentuk <b>lembar kerja seperti Excel</b>: satu baris = satu invoice. Kolom jumlah &amp; harga muncul per jenis barang.</p>
+        <h3>Membuat invoice baru (cara cepat di baris atas)</h3>
+        <ol class="step">
+          <li>Buka menu <b>Penjualan</b>.</li>
+          <li>Di <b>baris paling atas</b> (berwarna hijau): isi <b>Tanggal</b>, ketik <b>Customer</b> (boleh nama baru), lalu isi <b>jumlah</b> dan <b>harga</b> pada kolom barang yang sesuai.</li>
+          <li>Tekan tombol <b>✓</b> di ujung baris untuk menyimpan. No Inv terisi otomatis.</li>
+        </ol>
+        <h3>Mengubah data (edit langsung di sel)</h3>
+        <p>Klik sel Tanggal, jumlah, atau Harga lalu ketik — tersimpan otomatis saat pindah sel atau menekan <span class="kbd">Enter</span>. Mengetik <b>0</b> pada jumlah akan membuang barang itu dari invoice.</p>
+        <h3>Kolom Aksi (ujung kanan tiap baris)</h3>
+        <ul>
+          <li><b>👁</b> buka detail (pembayaran, retur).</li>
+          <li><b>✏️</b> edit di form lengkap.</li>
+          <li><b>🖨️</b> cetak / simpan PDF invoice.</li>
+          <li><b>🗑</b> hapus (hanya bila belum dibayar &amp; belum dikunci).</li>
+        </ul>
+        <h3>Menghapus beberapa sekaligus</h3>
+        <p>Centang kotak di kolom paling kiri pada baris-baris yang diinginkan, lalu klik <b>🗑 Hapus terpilih</b>.</p>
+        <div class="callout note"><b>Arti warna &amp; tanda</b>
+          Hijau = lunas, kuning = sebagian, ungu = lebih bayar. Tanda <b>⚠</b> berarti ada selisih total, No Inv dobel, atau harga masih kosong — perlu diperiksa.</div>
+      </section>
+
+      <section id="pembelian">
+        <h2>7. Mencatat Pembelian</h2>
+        <p>Menu <b>Pembelian</b> bekerja <b>persis seperti Penjualan</b>, hanya saja mencatat pembelian dari <b>Supplier</b> (bukan Customer). Langkah membuat, mengedit, dan kolom Aksi-nya sama.</p>
+        <div class="callout tip">Isi <b>harga beli</b> dengan benar — dari sinilah aplikasi menghitung <b>margin</b> (untung) saat Anda menjual.</div>
+      </section>
+
+      <section id="sortfilter">
+        <h2>8. Mengurutkan &amp; menyaring daftar</h2>
+        <p>Pada daftar Penjualan/Pembelian:</p>
+        <h3>Mengurutkan</h3>
+        <p><b>Klik judul kolom</b> (Tanggal, No, Nama, Total, Dibayar, Sisa, Status, ACC) untuk mengurutkan. Klik lagi untuk membalik arah (▲/▼), sekali lagi untuk mematikan urutan.</p>
+        <h3>Menyaring (filter)</h3>
+        <ol class="step">
+          <li>Klik tombol <b>🔎 Filter</b> di kanan atas.</li>
+          <li>Muncul baris isian di bawah judul kolom: ketik di <b>No</b> atau <b>Nama</b>, atau pilih di <b>Status</b> / <b>ACC Mgr</b> / <b>ACC CEO</b>.</li>
+          <li>Filter <b>bisa digabung sekaligus</b> — mis. Nama "mega" + Status "Lunas". Tombol <b>✕</b> menghapus semua filter.</li>
+        </ol>
+        <div class="callout note">Filter &amp; urutan bekerja pada data yang sudah dimuat (sesuai rentang <b>Dari/Sampai</b> di atas). Untuk menyaring di luar bulan ini, lebarkan dulu rentang tanggalnya. Hasil filter juga memengaruhi total di bawah dan file Export.</div>
+      </section>
+
+      <section id="pembayaran">
+        <h2>9. Mencatat pembayaran</h2>
+        <p>Pembayaran dicatat di menu <b>Kas &amp; Bank</b> (atau lewat tombol <b>👁</b> pada invoice). Konsepnya: satu pembayaran bisa dialokasikan ke satu atau beberapa invoice.</p>
+        <ol class="step">
+          <li>Buka <b>Kas &amp; Bank</b>, pilih <b>Uang Masuk</b> (dari customer) atau <b>Uang Keluar</b> (ke supplier).</li>
+          <li>Isi <b>tanggal</b>, <b>pihak</b> (customer/supplier), <b>cara bayar</b> (tunai/transfer/giro/lainnya), dan <b>jumlah</b>.</li>
+          <li><b>Alokasikan</b> jumlah itu ke invoice yang dibayar. Sisa invoice akan berkurang otomatis.</li>
+          <li><b>Simpan</b>.</li>
+        </ol>
+        <div class="callout tip">Status invoice (belum bayar / sebagian / lunas / lebih bayar) ikut berubah sendiri setelah pembayaran dicatat.</div>
+      </section>
+
+      <section id="persetujuan">
+        <h2>10. Alur persetujuan</h2>
+        <p>Supaya data tidak gampang diubah sembarangan, invoice melewati 3 tahap:</p>
+        <table class="g">
+          <tr><th>Tahap</th><th>Arti</th><th>Siapa</th></tr>
+          <tr><td><b>Draft</b></td><td>Baru dibuat, masih bebas diubah.</td><td>Admin/operator</td></tr>
+          <tr><td><b>ACC Manager</b></td><td>Sudah disetujui Manager. Admin tidak bisa lagi mengubah tanpa membatalkan persetujuan.</td><td>Manager</td></tr>
+          <tr><td><b>Validasi CEO</b></td><td>Dikunci. Dokumen final.</td><td>CEO</td></tr>
+        </table>
+        <ol class="step">
+          <li>Di daftar, centang kolom <b>ACC Mgr</b> untuk menyetujui (hanya yang berwenang).</li>
+          <li>Setelah itu, kolom <b>ACC CEO</b> bisa dicentang untuk mengunci.</li>
+        </ol>
+        <p>Dokumen yang menunggu persetujuan juga muncul di menu <b>Persetujuan</b> dan di Dashboard.</p>
+        <div class="callout note">Untuk mengedit dokumen yang sudah di-ACC Manager, Manager harus <b>membatalkan persetujuan</b> dulu (kembali ke draft).</div>
+      </section>
+
+      <section id="laporan">
+        <h2>11. Melihat laporan</h2>
+        <p>Menu <b>Laporan</b> berisi beberapa tab. Yang paling sering dipakai:</p>
+        <ul>
+          <li><b>Umur Piutang / Umur Hutang</b> — siapa yang belum bayar / belum dibayar, dikelompokkan berdasar lama jatuh tempo. Klik baris untuk melihat rincian invoice-nya.</li>
+          <li><b>Margin</b> — untung penjualan (harga jual dikurangi harga beli), per customer/hari/invoice.</li>
+          <li><b>Info Stok</b> — barang masuk (pembelian) vs keluar (penjualan). Sisa idealnya 0; kalau tidak, berarti ada susut/retur/pencatatan yang belum pas.</li>
+        </ul>
+        <p>Hampir semua laporan punya tombol <b>⬇ Excel</b> untuk diunduh.</p>
+      </section>
+
+      <section id="online">
+        <h2>12. Melihat siapa sedang online</h2>
+        <p>Di header ada lencana <b>● (angka)</b>. Klik untuk melihat daftar orang yang sedang memakai aplikasi: <b>nama</b>, <b>peran</b>, <b>perusahaan</b> yang sedang mereka buka, dan kapan terakhir aktif. Diri Anda ditandai <b>(Anda)</b>.</p>
+        <div class="callout tip">Berguna untuk koordinasi — mis. memastikan rekan tidak sedang mengerjakan data yang sama.</div>
+      </section>
+
+      <section id="backup">
+        <h2>13. Mencadangkan data &amp; ganti PIN</h2>
+        <h3>Backup (pencadangan)</h3>
+        <p>Buka menu <b>Pengaturan</b> dan gunakan fitur <b>Backup</b> untuk mengunduh salinan data. Lakukan secara rutin agar aman bila terjadi hal tak terduga.</p>
+        <h3>Ganti PIN</h3>
+        <p>Masih di <b>Pengaturan</b>: masukkan PIN lama lalu PIN baru (6 angka, hindari yang mudah ditebak seperti 123456 atau 111111).</p>
+      </section>
+
+      <section id="masalah">
+        <h2>14. Masalah umum &amp; solusinya</h2>
+        <table class="g">
+          <tr><th>Gejala</th><th>Penyebab &amp; solusi</th></tr>
+          <tr><td>Muncul "Sesi berakhir, silakan login lagi"</td><td>Normal — sesi berakhir tiap tengah malam (00:00 WIB) atau karena lama tidak dipakai. Cukup masuk lagi.</td></tr>
+          <tr><td>"Database tidak bisa dihubungi"</td><td>Server database sedang bermasalah. Tunggu sebentar lalu muat ulang; bila tetap, hubungi pengelola.</td></tr>
+          <tr><td>Tanda <b>⚠</b> pada invoice</td><td>Ada selisih total, No Inv dobel, atau harga kosong. Buka invoicenya (👁) dan perbaiki/beri catatan.</td></tr>
+          <tr><td>Data yang dicari tidak muncul di daftar</td><td>Kemungkinan di luar rentang <b>Dari/Sampai</b>. Lebarkan tanggalnya, atau pakai kolom <b>Cari</b>.</td></tr>
+          <tr><td>Menu tertentu tidak kelihatan</td><td>Hak akses Anda tidak mencakupnya. Minta pengelola menyesuaikan peran bila memang dibutuhkan.</td></tr>
+        </table>
+        <div class="callout tip">Masih bingung? Minta <b>master user</b>/pengelola aplikasi untuk mendampingi. Fitur lanjutan dijelaskan pada <b>Panduan Lengkap</b> (tombol di atas, untuk pengelola).</div>
+      </section>
+
+      <!-- ======================= BAGIAN LENGKAP (pengelola/SUPERADMIN) ======================= -->
+
+      <section id="lengkap-intro" data-tier="lengkap">
+        <h2>15. Panduan Lengkap — untuk pengelola <span class="pill">LENGKAP</span></h2>
+        <p class="lead">Bagian berikut menjelaskan fitur lanjutan. Umumnya hanya dipakai oleh pengelola/SUPERADMIN.</p>
+        <p>Semua yang ada di <b>Panduan Praktis</b> tetap berlaku. Di bawah ini ditambahkan fitur-fitur khusus.</p>
+      </section>
+
+      <section id="multiperusahaan" data-tier="lengkap">
+        <h2>16. Multi-perusahaan &amp; "Tarik dari APG"</h2>
+        <p>Dalam alur APG→GTA, penjualan APG kepada customer bertanda <b>"Pembelian GTA"</b> sebenarnya adalah pembelian PT GTA dari APG. Fitur <b>"Tarik dari APG"</b> menyalin penjualan APG tersebut menjadi <b>nota pembelian GTA</b> secara otomatis — dan, bila customer-nya sudah dipetakan, sekaligus membuat <b>draft penjualan GTA</b> ke customer akhir.</p>
+        <h3>Pemetaan customer APG → customer GTA</h3>
+        <ol class="step">
+          <li>Buka perusahaan <b>GTA</b> → menu <b>Master</b> → <b>Pemetaan</b>.</li>
+          <li>Pasangkan customer APG (yang bertanda Pembelian GTA) dengan customer penjualan GTA tujuan.</li>
+        </ol>
+        <h3>Menarik data</h3>
+        <ol class="step">
+          <li>Di perusahaan <b>GTA</b>, buka <b>Pembelian</b> → <b>⇩ Tarik dari APG</b>.</li>
+          <li>Pilih data baru yang akan ditarik / perubahan yang akan diterapkan, lalu jalankan.</li>
+        </ol>
+        <div class="callout note">Pembelian &amp; penjualan hasil tarik ini saling <b>tertaut</b>. Tautan inilah yang dipakai laporan <b>Cek Qty Beli↔Jual</b>.</div>
+      </section>
+
+      <section id="harihari" data-tier="lengkap">
+        <h2>17. Rumus khusus Hari-Hari</h2>
+        <p>Untuk cabang <b>Hari-Hari</b> (PT GTA), aplikasi memakai rumus yang sudah disepakati:</p>
+        <ul>
+          <li><b>Qty kirim</b> = kg tagih + 2% + susut (menjadi stok keluar &amp; baris invoice).</li>
+          <li><b>Tagihan</b> = kg tagih × harga × (1 − 0,25%).</li>
+          <li>Selisih antara keduanya dicatat sebagai penyesuaian "diskon".</li>
+        </ul>
+        <p>Rumus ini otomatis diterapkan saat <b>impor</b> penjualan Hari-Hari dari sheet.</p>
+      </section>
+
+      <section id="cekqty" data-tier="lengkap">
+        <h2>18. Cek Qty Beli ↔ Jual (khusus GTA)</h2>
+        <p>Di perusahaan GTA, menu <b>Laporan</b> punya tab <b>Cek Qty Beli↔Jual</b>. Laporan ini membandingkan jumlah yang <b>dibeli</b> (dari APG) dengan yang <b>dijual</b> (ke customer), per customer × tanggal × barang, memakai tautan "Tarik dari APG".</p>
+        <ul>
+          <li><b>Cocok</b> = jumlah beli = jumlah jual.</li>
+          <li><b>Kurang/Lebih jual</b> = ada selisih yang perlu ditelusuri (ditandai warna).</li>
+          <li>Cabang <b>Hari-Hari</b> dibandingkan dengan <b>kg×1,02</b>; selisih kecil (≈ susut) dianggap wajar.</li>
+          <li>Ada pula daftar <b>"Jual tanpa pembelian"</b> dan <b>"Beli belum ada penjualan"</b>.</li>
+        </ul>
+      </section>
+
+      <section id="import" data-tier="lengkap">
+        <h2>19. Impor data dari sheet</h2>
+        <p>Menu <b>Import</b> memungkinkan memasukkan banyak data penjualan sekaligus dari file sheet (mis. hasil ekspor Google Sheet).</p>
+        <ol class="step">
+          <li>Siapkan file, buka menu <b>Import</b>, unggah/tempel datanya.</li>
+          <li>Aplikasi menampilkan pratinjau &amp; peringatan (mis. susut gabungan yang perlu diisi manual). Periksa lalu konfirmasi.</li>
+        </ol>
+        <div class="callout warn">Impor ulang tidak boleh dobel. Nomor invoice yang sama diperlakukan hati-hati; perhatikan peringatan yang muncul.</div>
+      </section>
+
+      <section id="export" data-tier="lengkap">
+        <h2>20. Export (Excel &amp; ESB) + Pengaturan ESB</h2>
+        <h3>Export</h3>
+        <ul>
+          <li><b>⬇ Excel</b> — mengunduh daftar sesuai filter yang tampil.</li>
+          <li><b>⬇ Export ESB</b> — menghasilkan file impor <b>ESB Simple Sales</b> (penjualan) / <b>ESB Simple Purchase</b> (pembelian) sesuai format aplikasi ESB.</li>
+        </ul>
+        <p>Di halaman <b>Import</b> juga ada kartu Export untuk menarik <b>semua data</b> per perusahaan (Excel / ESB Sales / ESB Purchase).</p>
+        <h3>Pengaturan ESB (diskon % &amp; alias)</h3>
+        <p>Di menu <b>Pengaturan</b> → bagian <b>"Export ESB Simple Sales"</b>: atur <b>Diskon %</b> per nama customer ESB dan <b>Alias</b> (penggantian nama → nama customer ESB). Pengaturan ini per perusahaan; bila dikosongkan, dipakai nilai bawaan.</p>
+      </section>
+
+      <section id="keuangan" data-tier="lengkap">
+        <h2>21. Laporan keuangan</h2>
+        <p>Selain laporan operasional, menu <b>Laporan</b> punya tab keuangan: <b>Laba Rugi</b>, <b>Neraca</b>, <b>Arus Kas</b>, <b>Jurnal</b>, dan <b>Buku Besar</b>. Semua dihitung otomatis dari dokumen &amp; pembayaran yang Anda catat — tidak ada input jurnal manual.</p>
+      </section>
+
+      <section id="rekonsiliasi" data-tier="lengkap">
+        <h2>22. Rekonsiliasi bank</h2>
+        <p>Fitur rekonsiliasi membantu mencocokkan catatan kas/bank di aplikasi dengan mutasi rekening sebenarnya, sehingga ketahuan bila ada transaksi yang belum tercatat atau selisih.</p>
+      </section>
+
+      <section id="kasbank" data-tier="lengkap">
+        <h2>23. Kas &amp; Bank</h2>
+        <p>Menu <b>Kas &amp; Bank</b> mengelola <b>rekening</b> (kas tunai, bank) beserta <b>saldo</b>, serta tab <b>Uang Masuk</b> dan <b>Uang Keluar</b>. Saldo tiap rekening terhitung otomatis dari transaksi.</p>
+      </section>
+
+      <section id="user" data-tier="lengkap">
+        <h2>24. Manajemen User</h2>
+        <p>Menu <b>User</b> untuk mengelola pengguna:</p>
+        <ul>
+          <li><b>Tambah user</b> (nama + peran). PIN awal diberikan, lalu user mengganti sendiri saat masuk.</li>
+          <li><b>Reset PIN</b> bila user lupa.</li>
+          <li><b>Nonaktifkan</b> user yang sudah tidak dipakai (datanya tetap, hanya tidak bisa masuk).</li>
+        </ul>
+      </section>
+
+      <section id="peran" data-tier="lengkap">
+        <h2>25. Peran &amp; hak akses</h2>
+        <p>Menu <b>Peran</b> mengatur apa yang boleh dilakukan tiap peran. Izin bersifat <b>rinci per fitur</b> dalam bentuk matriks: <b>View</b> (lihat), <b>Insert</b> (tambah), <b>Update</b> (ubah), <b>Delete</b> (hapus), <b>Approve</b> (setujui/Manager), <b>Release</b> (kunci/CEO).</p>
+        <p>Satu user bisa punya peran berbeda di tiap perusahaan. Centang/hapus centang pada matriks untuk mengatur, lalu simpan.</p>
+        <div class="callout warn">Berhati-hatilah menyetel Delete/Approve/Release — ini menentukan siapa yang bisa menghapus dan mengunci dokumen keuangan.</div>
+      </section>
+
+      <section id="pengaturan-perusahaan" data-tier="lengkap">
+        <h2>26. Pengaturan perusahaan</h2>
+        <p>Di menu <b>Pengaturan</b> Anda bisa mengisi <b>nama</b>, <b>alamat</b>, dan <b>telepon</b> perusahaan yang akan tampil pada <b>invoice cetak</b>. Pengaturan berlaku untuk perusahaan yang sedang dibuka.</p>
+      </section>
+
+      <section id="penomoran" data-tier="lengkap">
+        <h2>27. Penomoran invoice otomatis</h2>
+        <p>Nomor invoice/nota berikutnya dihitung otomatis dari nomor terbesar yang ada. Nomor yang terhapus bisa dipakai ulang, dan Anda tetap boleh mengetik nomor sendiri (manual) bila perlu.</p>
+      </section>
+
+      <section id="lihatsebagai" data-tier="lengkap">
+        <h2>28. Lihat sebagai (SUPERADMIN)</h2>
+        <p>Khusus pembuat/pengelola aplikasi (SUPERADMIN): pemilih <b>👁 Lihat sebagai</b> di header memungkinkan melihat aplikasi dari sudut pandang user lain untuk menguji tampilan tiap peran. <b>Setiap aksi tetap tercatat</b> sebagai user yang diperankan — gunakan hati-hati, dan kembali ke "Diri sendiri" setelah selesai.</p>
+      </section>
+
+      <section id="wipe" data-tier="lengkap">
+        <h2>29. Hapus total data (SUPERADMIN)</h2>
+        <div class="callout warn"><b>Sangat berbahaya — tidak bisa dibatalkan.</b>
+          Fitur <b>Wipe</b> (di menu Master, khusus SUPERADMIN) menghapus seluruh data transaksi. Wajib <b>backup</b> lebih dulu, dan jalankan hanya bila Anda benar-benar yakin.</div>
+        <p>Tersedia juga tombol <b>"Pulihkan master default"</b> untuk mengembalikan data master awal setelah penghapusan.</p>
+      </section>
+
+      <section id="glosarium" data-tier="lengkap">
+        <h2>30. Glosarium istilah</h2>
+        <table class="g">
+          <tr><th>Istilah</th><th>Arti</th></tr>
+          <tr><td>Piutang</td><td>Uang yang belum dibayar customer kepada Anda.</td></tr>
+          <tr><td>Hutang</td><td>Uang yang belum Anda bayar ke supplier.</td></tr>
+          <tr><td>Termin</td><td>Jangka waktu jatuh tempo (hari) sejak tanggal invoice.</td></tr>
+          <tr><td>Margin</td><td>Selisih harga jual dikurangi harga beli (untung kotor).</td></tr>
+          <tr><td>Draft</td><td>Dokumen baru yang masih bisa diubah bebas.</td></tr>
+          <tr><td>ACC Manager / Validasi CEO</td><td>Tahap persetujuan; CEO mengunci dokumen.</td></tr>
+          <tr><td>Susut</td><td>Penyusutan berat barang (mis. telur) yang dicatat sebagai penyesuaian.</td></tr>
+          <tr><td>ESB</td><td>Format file untuk diimpor ke aplikasi ESB (Simple Sales/Purchase).</td></tr>
+          <tr><td>SUPERADMIN</td><td>Peran tertinggi (pembuat/pengelola), punya semua akses.</td></tr>
+        </table>
+      </section>
+
+      <p style="color:var(--muted);font-size:13px;border-top:1px solid var(--line);padding-top:12px">Panduan ini mengikuti aplikasi versi saat dibuat. Bila ada tampilan yang berbeda, kemungkinan aplikasi sudah diperbarui — hubungi pengelola.</p>
+
+    </main>
+  </div>
+
+<script>
+  (function(){
+    var params = new URLSearchParams(location.search);
+    var body = document.body;
+    if (params.get('embed') === '1') body.classList.add('embed');
+    if (params.get('lock') === '1') body.classList.add('lock');
+
+    function setMode(mode){
+      var lengkap = mode === 'lengkap';
+      body.classList.toggle('mode-praktis', !lengkap);
+      document.querySelectorAll('#seg button').forEach(function(b){ b.classList.toggle('on', b.dataset.mode === mode); });
+      buildToc();
+    }
+    // Daftar isi dibuat dari judul section yang terlihat pada mode aktif.
+    function buildToc(){
+      var toc = document.getElementById('toc');
+      var praktisMode = body.classList.contains('mode-praktis');
+      var html = '<div class="lbl">Daftar isi</div>';
+      document.querySelectorAll('main > section').forEach(function(s){
+        var lengkapOnly = s.getAttribute('data-tier') === 'lengkap';
+        if (praktisMode && lengkapOnly) return;
+        var h = s.querySelector('h2');
+        if (!h) return;
+        var text = h.textContent.replace(/\s*LENGKAP\s*$/,'').trim();
+        html += '<a href="#'+s.id+'">'+text+'</a>';
+      });
+      toc.innerHTML = html;
+    }
+
+    document.getElementById('seg').addEventListener('click', function(e){
+      var b = e.target.closest('button'); if (!b) return; setMode(b.dataset.mode);
+    });
+
+    setMode(params.get('mode') === 'lengkap' ? 'lengkap' : 'praktis');
+  })();
+</script>
+</body>
+</html>

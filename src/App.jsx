@@ -17,6 +17,7 @@ import SettingsPage from './pages/Settings';
 import Dashboard from './pages/Dashboard';
 import KasBank from './pages/KasBank';
 import InvoicePrint from './pages/InvoicePrint';
+import PanduanPage from './pages/Panduan';
 
 const ROLE = { master: 'Master', admin: 'Admin', finance: 'Finance' };
 
@@ -118,6 +119,7 @@ export default function App() {
     p['user.view'] && ['/user', 'User'],
     p['peran.view'] && ['/peran', 'Peran'],
     ['/pengaturan', (p['pengaturan.view'] || p['backup.view']) ? 'Pengaturan' : 'Akun'],
+    ['/panduan', 'Panduan'], // selalu tersedia untuk semua user
   ].filter(Boolean);
 
   return (
@@ -189,6 +191,7 @@ export default function App() {
             <Route path="/peran" element={<RolesPage />} />
             <Route path="/persetujuan" element={<ApprovalsPage />} />
             <Route path="/pengaturan" element={<SettingsPage />} />
+            <Route path="/panduan" element={<PanduanPage />} />
             <Route path="*" element={<Navigate to={links[0]?.[0] || '/pengaturan'} replace />} />
           </Routes>
         </main>
