@@ -29,6 +29,10 @@ export default function InvoicesPage({ kind }) {
   const [rows, setRows] = useState([]);
   const [sel, setSel] = useState(() => new Set()); // id baris tercentang untuk hapus massal
   const [delMsg, setDelMsg] = useState(null);
+  // v5.12: sort & filter per-kolom di header (client-side, pada data yang sudah dimuat; bisa digabung "multiple").
+  const [sort, setSort] = useState({ key: '', dir: '' });
+  const [hf, setHf] = useState({ number: '', party: '', status: '', mgr: '', ceo: '' });
+  const [showFilters, setShowFilters] = useState(false);
   useEffect(() => { setRows(list.data || []); setSel(new Set()); }, [list.data]);
   // Kolom barang: barang aktif + barang yang muncul di data (kalau sudah nonaktif).
   const cols = useMemo(() => {
@@ -44,7 +48,33 @@ export default function InvoicesPage({ kind }) {
     const q = ls.reduce((s, l) => s + l.qty, 0);
     return [`${qty(q)}${units.length === 1 && units[0] !== colUnit ? ' ' + units[0] : ''}`, prices.length === 1 ? rp(prices[0]) : 'campur', prices.length === 1 && prices[0] === 0];
   };
-  const sum = (k) => rows.reduce((s, r) => s + r[k], 0);
+  // Terapkan filter per-kolom (AND) lalu sort — client-side pada baris yang dimuat. Objek baris sama (inline edit tetap jalan).
+  const viewRows = useMemo(() => {
+    const inc = (hay, needle) => String(hay ?? '').toLowerCase().includes(needle.toLowerCase());
+    let out = rows.filter((r) =>
+      (!hf.number || inc(r.number, hf.number))
+      && (!hf.party || inc(r.party_name, hf.party))
+      && (!hf.status || r.status === hf.status)
+      && (!hf.mgr || (hf.mgr === 'yes' ? !!r.wf_mgr : !r.wf_mgr))
+      && (!hf.ceo || (hf.ceo === 'yes' ? !!r.wf_ceo : !r.wf_ceo)));
+    const { key, dir } = sort;
+    const val = { date: (r) => r.date, number: (r) => r.number, party_name: (r) => r.party_name, status: (r) => r.status,
+      total: (r) => Number(r.total) || 0, paid: (r) => Number(r.paid) || 0, outstanding: (r) => Number(r.outstanding) || 0,
+      mgr: (r) => (r.wf_mgr ? 1 : 0), ceo: (r) => (r.wf_ceo ? 1 : 0) }[key];
+    if (val && dir) {
+      const sign = dir === 'desc' ? -1 : 1;
+      out = [...out].sort((a, b) => {
+        const x = val(a), y = val(b);
+        return (typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'id', { numeric: true })) * sign;
+      });
+    }
+    return out;
+  }, [rows, hf, sort]);
+  const hfActive = hf.number || hf.party || hf.status || hf.mgr || hf.ceo;
+  const resetHf = () => setHf({ number: '', party: '', status: '', mgr: '', ceo: '' });
+  const toggleSort = (key) => setSort((s) => (s.key !== key ? { key, dir: 'asc' } : s.dir === 'asc' ? { key, dir: 'desc' } : { key: '', dir: '' }));
+  const sortIcon = (key) => (sort.key === key && sort.dir ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : '');
+  const sum = (k) => viewRows.reduce((s, r) => s + r[k], 0);
 
   // ===== Edit langsung ala spreadsheet (v5.6.0) =====
   // Hak ubah 1 baris mengikuti status workflow (cermin assertCanMutate di backend).
@@ -105,8 +135,9 @@ export default function InvoicesPage({ kind }) {
     return perms[`${F}.delete`] ? null : 'Tidak punya izin menghapus';
   };
   const canDeleteFeat = !!perms[`${F}.delete`] || !!perms[`${F}.approve`] || !!perms[`${F}.release`];
-  const selectableIds = useMemo(() => rows.filter(rowDeletable).map((r) => r.id), [rows, perms]); // eslint-disable-line react-hooks/exhaustive-deps
+  const selectableIds = useMemo(() => viewRows.filter(rowDeletable).map((r) => r.id), [viewRows, perms]); // eslint-disable-line react-hooks/exhaustive-deps
   const allSelected = selectableIds.length > 0 && selectableIds.every((id) => sel.has(id));
+  const selCount = useMemo(() => viewRows.filter((r) => sel.has(r.id)).length, [viewRows, sel]); // tercentang & terlihat (setelah filter)
   const toggleSel = (id) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const toggleAll = () => setSel(() => (allSelected ? new Set() : new Set(selectableIds)));
   const delRow = async (r) => {
@@ -118,7 +149,7 @@ export default function InvoicesPage({ kind }) {
     });
   };
   const bulkDelete = async () => {
-    const ids = rows.filter((r) => sel.has(r.id) && rowDeletable(r)).map((r) => r.id);
+    const ids = viewRows.filter((r) => sel.has(r.id) && rowDeletable(r)).map((r) => r.id);
     if (!ids.length) return;
     if (!(await confirm(`Hapus ${ids.length} ${noun} terpilih? Permanen, tidak bisa dibatalkan.`, { danger: true, confirmLabel: `Hapus ${ids.length}` }))) return;
     setDelMsg(null);
@@ -157,7 +188,7 @@ export default function InvoicesPage({ kind }) {
   const span = 13 + cols.length * 2; // total kolom: pilih + 2 ACC + Tgl/No/Nama + (qty,Harga)×barang + Total/TglByr/Dibayar/Sisa/Status/Ket + Aksi
 
   // Export daftar (filter yang tampil) -> Excel format sheet lama (util bersama dengan halaman Import).
-  const exportExcel = () => downloadXlsx(`${isSale ? 'Penjualan' : 'Pembelian'} ${f.from} sd ${f.to}.xlsx`, [invoiceSheetSpec(rows, cols, isSale, isSale ? 'Penjualan' : 'Pembelian')]);
+  const exportExcel = () => downloadXlsx(`${isSale ? 'Penjualan' : 'Pembelian'} ${f.from} sd ${f.to}.xlsx`, [invoiceSheetSpec(viewRows, cols, isSale, isSale ? 'Penjualan' : 'Pembelian')]);
 
   // Daftar invoice -> file import ESB (Simple Sales / Purchase) memakai logika "sama persis app template" (esbTemplate.mjs).
   const [esbMsg, setEsbMsg] = useState(null);
@@ -166,8 +197,8 @@ export default function InvoicesPage({ kind }) {
     const plist = await get('/parties?kind=' + (isSale ? 'customer' : 'supplier'));
     const termMap = new Map(plist.map((p) => [p.id, Number(p.term_days)]));
     const { sheet, count, skipped, adjusted } = isSale
-      ? esbSalesFile(rows, termMap, esbSalesOpt(await get('/settings').catch(() => null)))
-      : esbPurchaseFile(rows, termMap);
+      ? esbSalesFile(viewRows, termMap, esbSalesOpt(await get('/settings').catch(() => null)))
+      : esbPurchaseFile(viewRows, termMap);
     if (count) await downloadXlsx(`ESB Simple ${isSale ? 'Sales' : 'Purchase'} ${f.from || 'awal'} sd ${f.to || 'akhir'}.xlsx`, [sheet]);
     setEsbMsg([
       `${count} ${isSale ? 'invoice' : 'nota'} (${sheet.aoa.length - (isSale ? 2 : 1)} baris barang) di-export ke format ESB Simple ${isSale ? 'Sales' : 'Purchase'}.`,
@@ -179,6 +210,7 @@ export default function InvoicesPage({ kind }) {
   return (
     <div>
       <PageTitle right={<>
+        <button className={hfActive ? 'btn-primary' : 'btn-ghost'} onClick={() => setShowFilters((v) => !v)} title="Sort & filter per-kolom di header (bisa gabung beberapa)">🔎 Filter{hfActive ? ' •' : ''}</button>
         <button className="btn-ghost" onClick={exportExcel} disabled={!rows.length}>⬇ Excel</button>
         {!isSale && company?.id !== 1 && perms['pembelian.insert'] && perms['penjualan.insert'] && <button className="btn-ghost" onClick={() => setPullOpen(true)} title="Salin penjualan APG ke customer bertanda Pembelian GTA menjadi nota pembelian dari APG / Farm">⇩ Tarik dari APG</button>}
         {(!isSale || (company && company.id !== 1)) && <button className="btn-ghost" onClick={exportEsb} disabled={!rows.length} title={isSale ? 'Invoice penjualan sesuai filter -> file import ESB Simple Sales' : 'Nota pembelian sesuai filter -> file import ESB Simple Purchase'}>⬇ Export ESB</button>}
@@ -189,10 +221,10 @@ export default function InvoicesPage({ kind }) {
       {pullOpen && <ApgPull onClose={() => setPullOpen(false)} onDone={() => list.reload()} />}
       {esbMsg && <div className={`mb-3 flex items-start justify-between gap-2 rounded border p-2 text-sm ${/TIDAK|Dilewati|Gagal/.test(esbMsg) ? 'border-amber-300 bg-amber-50' : 'border-emerald-300 bg-emerald-50'}`}><span>{esbMsg}</span><button className='text-slate-500' onClick={() => setEsbMsg(null)} title='Tutup'>✕</button></div>}
       {delMsg && <div className={`mb-3 flex items-start justify-between gap-2 rounded border p-2 text-sm ${/gagal/.test(delMsg) ? 'border-amber-300 bg-amber-50' : 'border-emerald-300 bg-emerald-50'}`}><span>{delMsg}</span><button className='text-slate-500' onClick={() => setDelMsg(null)} title='Tutup'>✕</button></div>}
-      {canDeleteFeat && sel.size > 0 && (
+      {canDeleteFeat && selCount > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm">
-          <span><b>{sel.size}</b> {noun} dipilih.</span>
-          <button className="rounded bg-red-600 px-3 py-1 font-semibold text-white hover:bg-red-700" onClick={bulkDelete}>🗑 Hapus terpilih ({sel.size})</button>
+          <span><b>{selCount}</b> {noun} dipilih.</span>
+          <button className="rounded bg-red-600 px-3 py-1 font-semibold text-white hover:bg-red-700" onClick={bulkDelete}>🗑 Hapus terpilih ({selCount})</button>
           <button className="text-slate-600 hover:underline" onClick={() => setSel(new Set())}>Batal pilih</button>
         </div>
       )}
@@ -221,14 +253,36 @@ export default function InvoicesPage({ kind }) {
           <thead className="sticky top-0">
             <tr>
               <th rowSpan={2} className="text-center" title="Pilih untuk hapus massal">{canDeleteFeat ? <input type="checkbox" checked={allSelected} disabled={!selectableIds.length} onChange={toggleAll} title="Pilih semua yang boleh dihapus" /> : null}</th>
-              <th rowSpan={2} title="Disetujui Manager">ACC<br />Mgr</th><th rowSpan={2} title="Divalidasi &amp; dikunci CEO">ACC<br />CEO</th>
-              <th rowSpan={2}>Tanggal</th><th rowSpan={2}>No {isSale ? 'Inv' : 'Nota'}</th><th rowSpan={2}>{isSale ? 'Customer' : 'Supplier'}</th>
+              <th rowSpan={2} className="cursor-pointer select-none hover:bg-slate-200" onClick={() => toggleSort('mgr')} title="Disetujui Manager — klik untuk urutkan">ACC<br />Mgr{sortIcon('mgr')}</th>
+              <th rowSpan={2} className="cursor-pointer select-none hover:bg-slate-200" onClick={() => toggleSort('ceo')} title="Divalidasi &amp; dikunci CEO — klik untuk urutkan">ACC<br />CEO{sortIcon('ceo')}</th>
+              <th rowSpan={2} className="cursor-pointer select-none hover:bg-slate-200" onClick={() => toggleSort('date')} title="Klik untuk urutkan">Tanggal{sortIcon('date')}</th>
+              <th rowSpan={2} className="cursor-pointer select-none hover:bg-slate-200" onClick={() => toggleSort('number')} title="Klik untuk urutkan">No {isSale ? 'Inv' : 'Nota'}{sortIcon('number')}</th>
+              <th rowSpan={2} className="cursor-pointer select-none hover:bg-slate-200" onClick={() => toggleSort('party_name')} title="Klik untuk urutkan">{isSale ? 'Customer' : 'Supplier'}{sortIcon('party_name')}</th>
               {cols.map((c) => <th key={c.id} colSpan={2}>{c.name}</th>)}
-              <th rowSpan={2}>Total</th><th rowSpan={2}>Tgl Byr</th><th rowSpan={2}>Dibayar</th><th rowSpan={2}>Sisa</th><th rowSpan={2}>Status</th><th rowSpan={2}>Keterangan</th><th rowSpan={2}>Aksi</th>
+              <th rowSpan={2} className="cursor-pointer select-none hover:bg-slate-200" onClick={() => toggleSort('total')} title="Klik untuk urutkan">Total{sortIcon('total')}</th>
+              <th rowSpan={2}>Tgl Byr</th>
+              <th rowSpan={2} className="cursor-pointer select-none hover:bg-slate-200" onClick={() => toggleSort('paid')} title="Klik untuk urutkan">Dibayar{sortIcon('paid')}</th>
+              <th rowSpan={2} className="cursor-pointer select-none hover:bg-slate-200" onClick={() => toggleSort('outstanding')} title="Klik untuk urutkan">Sisa{sortIcon('outstanding')}</th>
+              <th rowSpan={2} className="cursor-pointer select-none hover:bg-slate-200" onClick={() => toggleSort('status')} title="Klik untuk urutkan">Status{sortIcon('status')}</th>
+              <th rowSpan={2}>Keterangan</th><th rowSpan={2}>Aksi</th>
             </tr>
             <tr>{cols.flatMap((c) => [<th key={c.id + 'q'}>{c.unit_name}</th>, <th key={c.id + 'h'}>Harga</th>])}</tr>
           </thead>
           <tbody>
+            {showFilters && (
+              <tr className="bg-amber-50/70 align-top">
+                <td className="text-center"><button type="button" onClick={resetHf} title="Hapus semua filter kolom" className="text-slate-500 hover:text-red-600">✕</button></td>
+                <td className="p-0.5"><select className="inp h-7 px-0.5 text-xs" value={hf.mgr} onChange={(e) => setHf({ ...hf, mgr: e.target.value })} title="Filter ACC Manager"><option value="">–</option><option value="yes">✓ sudah</option><option value="no">belum</option></select></td>
+                <td className="p-0.5"><select className="inp h-7 px-0.5 text-xs" value={hf.ceo} onChange={(e) => setHf({ ...hf, ceo: e.target.value })} title="Filter ACC CEO"><option value="">–</option><option value="yes">✓ sudah</option><option value="no">belum</option></select></td>
+                <td className="text-center text-[11px] text-slate-400" title="Rentang tanggal diatur di filter atas">(atas)</td>
+                <td className="p-0.5"><input className="inp h-7 w-full min-w-[56px] text-xs" value={hf.number} onChange={(e) => setHf({ ...hf, number: e.target.value })} placeholder="No…" /></td>
+                <td className="p-0.5"><input className="inp h-7 w-full min-w-[80px] text-xs" value={hf.party} onChange={(e) => setHf({ ...hf, party: e.target.value })} placeholder={isSale ? 'Customer…' : 'Supplier…'} /></td>
+                {cols.flatMap((c) => [<td key={c.id + 'q'} />, <td key={c.id + 'h'} />])}
+                <td /><td /><td /><td />
+                <td className="p-0.5"><select className="inp h-7 px-0.5 text-xs" value={hf.status} onChange={(e) => setHf({ ...hf, status: e.target.value })} title="Filter status"><option value="">–</option><option value="belum">Belum bayar</option><option value="sebagian">Sebagian</option><option value="lunas">Lunas</option><option value="lebih_bayar">Lebih bayar</option></select></td>
+                <td /><td />
+              </tr>
+            )}
             {canInsert && (
               <tr className="bg-emerald-50">
                 <td /><td /><td />
@@ -246,7 +300,8 @@ export default function InvoicesPage({ kind }) {
             )}
             {list.loading && !rows.length && <tr><td colSpan={span} className="p-3 text-center text-slate-500">Memuat…</td></tr>}
             {!list.loading && !rows.length && !canInsert && <tr><td colSpan={span} className="p-3 text-center text-slate-500">Tidak ada data pada filter ini</td></tr>}
-            {rows.map((r) => {
+            {!list.loading && rows.length > 0 && !viewRows.length && <tr><td colSpan={span} className="p-3 text-center text-slate-500">Tidak ada baris yang cocok dengan filter kolom. <button className="text-sky-600 underline" onClick={resetHf}>Hapus filter</button></td></tr>}
+            {viewRows.map((r) => {
               const warn = r.diffOpen || r.dupOpen || r.zeroPriceLines > 0;
               const mutable = rowMutable(r);
               return (
@@ -287,12 +342,12 @@ export default function InvoicesPage({ kind }) {
               );
             })}
           </tbody>
-          {rows.length > 0 && (
+          {viewRows.length > 0 && (
             <tfoot>
               <tr className="bg-slate-100 font-semibold">
-                <td colSpan={6}>{rows.length} {isSale ? 'invoice' : 'nota'}</td>
+                <td colSpan={6}>{viewRows.length}{hfActive ? ` / ${rows.length}` : ''} {isSale ? 'invoice' : 'nota'}</td>
                 {cols.flatMap((c) => {
-                  const ls = rows.flatMap((r) => r.lines.filter((l) => l.item_id === c.id));
+                  const ls = viewRows.flatMap((r) => r.lines.filter((l) => l.item_id === c.id));
                   const units = [...new Set(ls.map((l) => l.unit_name))];
                   return [<td key={c.id + 'q'} className="text-right">{ls.length ? (units.length === 1 ? qty(ls.reduce((s, l) => s + l.qty, 0)) : 'campur') : ''}</td>, <td key={c.id + 'h'} />];
                 })}
@@ -303,7 +358,7 @@ export default function InvoicesPage({ kind }) {
         </table>
       </div>
       </div>
-      <p className="mt-2 text-xs text-slate-500">Isi langsung di sel (Tanggal, jumlah &amp; Harga) seperti Excel — tersimpan saat pindah sel / Enter; ketik <b>0</b> pada jumlah untuk membuang barang dari invoice. Baris paling atas = buat invoice baru. Kolom <b>Aksi</b>: 👁 buka detail / pembayaran / retur, ✏️ edit di form lengkap, 🖨️ cetak / simpan PDF, 🗑 hapus (hanya kalau belum dibayar &amp; belum terkunci). Centang kolom paling kiri untuk pilih beberapa lalu <b>Hapus terpilih</b>. Centang <b>ACC Mgr</b> / <b>ACC CEO</b> untuk menyetujui (hanya yang berwenang; CEO setelah Manager). Sel "campur" (beberapa harga/satuan) &amp; dokumen terkunci/ter-ACC hanya bisa diubah lewat 👁 detail. Warna baris: hijau = lunas, kuning = sebagian, ungu = lebih bayar. ⚠ = selisih / No Inv dobel / harga kosong.</p>
+      <p className="mt-2 text-xs text-slate-500">Isi langsung di sel (Tanggal, jumlah &amp; Harga) seperti Excel — tersimpan saat pindah sel / Enter; ketik <b>0</b> pada jumlah untuk membuang barang dari invoice. Baris paling atas = buat invoice baru. Kolom <b>Aksi</b>: 👁 buka detail / pembayaran / retur, ✏️ edit di form lengkap, 🖨️ cetak / simpan PDF, 🗑 hapus (hanya kalau belum dibayar &amp; belum terkunci). Centang kolom paling kiri untuk pilih beberapa lalu <b>Hapus terpilih</b>. Centang <b>ACC Mgr</b> / <b>ACC CEO</b> untuk menyetujui (hanya yang berwenang; CEO setelah Manager). Sel "campur" (beberapa harga/satuan) &amp; dokumen terkunci/ter-ACC hanya bisa diubah lewat 👁 detail. Warna baris: hijau = lunas, kuning = sebagian, ungu = lebih bayar. ⚠ = selisih / No Inv dobel / harga kosong. <b>Klik judul kolom</b> (Tanggal, No, Nama, Total, Dibayar, Sisa, Status, ACC) untuk mengurutkan (klik lagi untuk balik/mati). Tombol <b>🔎 Filter</b> membuka filter per-kolom yang bisa digabung sekaligus (No, Nama, Status, ACC Mgr/CEO); Excel/ESB &amp; total mengikuti hasil filter.</p>
     </div>
   );
 }

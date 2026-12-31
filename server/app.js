@@ -25,6 +25,7 @@ function createApp(pool, opts = {}) {
   app.use('/api', require('./routes/reports')(pool));
   app.use('/api', require('./routes/cash')(pool));
   app.use('/api', require('./routes/dashboard')(pool));
+  app.use('/api', require('./routes/presence')(pool));
   app.use('/api', require('./routes/recon')(pool));
   app.use('/api', require('./routes/finance')(pool));
   app.use('/api', require('./routes/gta')(pool));

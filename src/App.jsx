@@ -27,6 +27,41 @@ export function VersionFooter() {
   return <div className="no-print pointer-events-none fixed bottom-2 left-3 select-none text-[11px] text-slate-400 dark:text-slate-600">{formatVersion(__APP_VERSION__)}</div>;
 }
 
+// v5.12 Indikator "siapa sedang online" di header. Heartbeat tiap 45 dtk ke /presence/ping (ping + ambil daftar
+// sekaligus). State di memori server; semua user boleh melihat. companyId → kode via daftar perusahaan.
+function OnlinePill({ companies, selfId }) {
+  const [users, setUsers] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    const ping = () => post('/presence/ping').then((d) => alive && setUsers(d.users || []), () => {});
+    ping();
+    const t = setInterval(ping, 45000);
+    return () => { alive = false; clearInterval(t); };
+  }, []);
+  const codeOf = (id) => companies.find((c) => c.id === id)?.code || '?';
+  const ago = (s) => (s < 60 ? 'baru saja' : `${Math.round(s / 60)} mnt lalu`);
+  const roleLabel = (r) => ROLE[r] || r || '';
+  return (
+    <details className="relative hidden sm:block">
+      <summary className="flex cursor-pointer list-none items-center gap-1 rounded-md px-2 py-1 text-sm text-brand-100 transition-colors hover:bg-brand-600/50 hover:text-white" title="Yang sedang online — klik untuk lihat daftar">
+        <span className="text-green-300">●</span>{users.length}
+      </summary>
+      <div className="absolute right-0 top-full z-30 mt-1 w-64 rounded-md border border-slate-200 bg-white p-2 text-slate-700 shadow-lg dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
+        <div className="mb-1 border-b border-slate-100 pb-1 text-xs font-semibold text-slate-500 dark:border-slate-700 dark:text-slate-400">Sedang online ({users.length})</div>
+        <ul className="max-h-72 space-y-1 overflow-y-auto text-sm">
+          {!users.length && <li className="text-slate-400">—</li>}
+          {users.map((u) => (
+            <li key={u.id} className="flex items-center justify-between gap-2">
+              <span className="min-w-0 truncate"><span className="mr-1 text-green-500">●</span>{u.name}{u.id === selfId ? ' (Anda)' : ''}{roleLabel(u.role) && <span className="ml-1 text-xs text-slate-400">{roleLabel(u.role)}</span>}</span>
+              <span className="shrink-0 text-xs text-slate-400">{codeOf(u.companyId)} · {ago(u.secondsAgo)}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </details>
+  );
+}
+
 export default function App() {
   const [me, setMe] = useState(undefined); // undefined = memuat, null = belum login
   const loadMe = useCallback(() => {
@@ -112,6 +147,7 @@ export default function App() {
             <span className="hidden px-2 text-right text-xs leading-tight text-brand-100 sm:block">
               <span className="block font-semibold text-white">{me.user.name}</span>{me.user.role_name || ROLE[me.user.role] || '-'}{me.user.is_superadmin ? ' ⭐' : ''}
             </span>
+            <OnlinePill companies={cos.companies} selfId={me.actingAs ? me.actingAs.by.id : me.user.id} />
             <ThemeToggle />
             <button type="button" onClick={logout} className="rounded-md px-2 py-1 text-sm text-brand-100 transition-colors hover:bg-brand-600/50 hover:text-white">Keluar</button>
           </div>

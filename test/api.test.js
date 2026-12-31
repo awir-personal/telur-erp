@@ -934,3 +934,10 @@ test('setelan ESB (diskon % + alias) disimpan & dibaca per perusahaan, disaring 
   assert.deepEqual(s.esb_discounts, { OK: 10 });
   assert.deepEqual(s.esb_aliases, [{ contains: 'x', customer: 'PT X' }]);
 });
+
+test('presence: ping mencatat pelaku & mengembalikan daftar online', async () => {
+  const d = await ok(call('POST', '/presence/ping', {}, S.master));
+  assert.ok(Array.isArray(d.users) && d.users.length >= 1);
+  assert.ok(d.users.every((u) => typeof u.id === 'number' && typeof u.name === 'string' && typeof u.secondsAgo === 'number'));
+  assert.ok(d.users.some((u) => u.secondsAgo <= 5)); // pelaku baru saja terlihat
+});
