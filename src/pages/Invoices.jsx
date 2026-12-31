@@ -1,18 +1,20 @@
 // Tampilan format sheet: Tanggal | No Inv | Nama | (Qty, Harga) per barang | Total | Tgl Byr | Dibayar | Sisa | Status | Keterangan
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { get, post, put, qs } from '../api';
+import { del, get, post, put, qs } from '../api';
 import { ErrorBox, NumInput, PageTitle, StatusBadge, useAuth, useLoad } from '../components/ui';
 import { firstOfMonth, qty, rp, tgl, today } from '../format';
 import { downloadXlsx } from '../lib/excel';
 import { invoiceSheetSpec } from '../lib/sheetExport';
 import { esbSalesFile, esbPurchaseFile } from '../lib/esbExport';
+import { useConfirm } from '../lib/confirm';
 import ApgPull from '../components/ApgPull';
 
 const ROW_BG = { lunas: 'bg-green-50', sebagian: 'bg-amber-50', belum: '', lebih_bayar: 'bg-purple-50' };
 
 export default function InvoicesPage({ kind }) {
   const { perms, company } = useAuth();
+  const confirm = useConfirm();
   const [pullOpen, setPullOpen] = useState(false); // v4.1 Tarik dari APG (hanya di perusahaan selain APG)
   const isSale = kind === 'sale';
   const F = isSale ? 'penjualan' : 'pembelian'; // fitur RBAC untuk jenis ini
@@ -25,7 +27,9 @@ export default function InvoicesPage({ kind }) {
 
   // Salinan lokal baris supaya menyimpan 1 sel tidak me-reload seluruh tabel (fokus & posisi scroll terjaga).
   const [rows, setRows] = useState([]);
-  useEffect(() => { setRows(list.data || []); }, [list.data]);
+  const [sel, setSel] = useState(() => new Set()); // id baris tercentang untuk hapus massal
+  const [delMsg, setDelMsg] = useState(null);
+  useEffect(() => { setRows(list.data || []); setSel(new Set()); }, [list.data]);
   // Kolom barang: barang aktif + barang yang muncul di data (kalau sudah nonaktif).
   const cols = useMemo(() => {
     const used = new Set(rows.flatMap((r) => r.lines.map((l) => l.item_id)));
@@ -91,6 +95,43 @@ export default function InvoicesPage({ kind }) {
   const toggleMgr = (r) => runRow(r.id, async () => { await post(`/invoices/${r.id}/${r.wf_mgr ? 'unapprove-manager' : 'approve-manager'}`, {}); await refreshRow(r.id); });
   const toggleCeo = (r) => runRow(r.id, async () => { await post(`/invoices/${r.id}/${r.wf_ceo ? 'unapprove-ceo' : 'approve-ceo'}`, {}); await refreshRow(r.id); });
 
+  // ===== Hapus (cermin gerbang assertCanMutate + "sudah dibayar" di backend) =====
+  const noun = isSale ? 'invoice' : 'nota';
+  const rowDeletable = (r) => Number(r.paid || 0) === 0 && (r.wf_locked ? perms[`${F}.release`] : r.wf_status === 'manager' ? (perms[`${F}.approve`] || perms[`${F}.release`]) : perms[`${F}.delete`]);
+  const delReason = (r) => {
+    if (Number(r.paid || 0) !== 0) return 'Sudah ada pembayaran — hapus/ubah alokasi pembayarannya dulu';
+    if (r.wf_locked) return perms[`${F}.release`] ? null : 'Terkunci CEO — hanya CEO yang bisa menghapus';
+    if (r.wf_status === 'manager') return (perms[`${F}.approve`] || perms[`${F}.release`]) ? null : 'Sudah di-ACC Manager — batalkan persetujuan dulu';
+    return perms[`${F}.delete`] ? null : 'Tidak punya izin menghapus';
+  };
+  const canDeleteFeat = !!perms[`${F}.delete`] || !!perms[`${F}.approve`] || !!perms[`${F}.release`];
+  const selectableIds = useMemo(() => rows.filter(rowDeletable).map((r) => r.id), [rows, perms]); // eslint-disable-line react-hooks/exhaustive-deps
+  const allSelected = selectableIds.length > 0 && selectableIds.every((id) => sel.has(id));
+  const toggleSel = (id) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const toggleAll = () => setSel(() => (allSelected ? new Set() : new Set(selectableIds)));
+  const delRow = async (r) => {
+    if (!(await confirm(`Hapus ${noun} ${r.number} — ${r.party_name}? Permanen, tidak bisa dibatalkan.`, { danger: true, confirmLabel: 'Hapus' }))) return;
+    await runRow(r.id, async () => {
+      await del(`/invoices/${r.id}`);
+      setRows((rs) => rs.filter((x) => x.id !== r.id));
+      setSel((s) => { const n = new Set(s); n.delete(r.id); return n; });
+    });
+  };
+  const bulkDelete = async () => {
+    const ids = rows.filter((r) => sel.has(r.id) && rowDeletable(r)).map((r) => r.id);
+    if (!ids.length) return;
+    if (!(await confirm(`Hapus ${ids.length} ${noun} terpilih? Permanen, tidak bisa dibatalkan.`, { danger: true, confirmLabel: `Hapus ${ids.length}` }))) return;
+    setDelMsg(null);
+    let ok = 0; const fail = [];
+    for (const id of ids) {
+      try { await del(`/invoices/${id}`); ok++; }
+      catch (e) { const r = rows.find((x) => x.id === id); fail.push(`${r?.number || id}: ${e.message || e}`); }
+    }
+    setSel(new Set());
+    await list.reload();
+    setDelMsg(`${ok} ${noun} dihapus${fail.length ? ` · ${fail.length} gagal: ${fail.join('; ')}` : ''}.`);
+  };
+
   // ===== Baris input baru ala Excel =====
   const canInsert = perms[`${F}.insert`];
   const emptyNew = () => ({ date: today(), party: '', cells: {} });
@@ -113,7 +154,7 @@ export default function InvoicesPage({ kind }) {
       .finally(() => setNewSaving(false));
   };
 
-  const span = 12 + cols.length * 2; // total kolom: 2 ACC + Tgl/No/Nama + (qty,Harga)×barang + Total/TglByr/Dibayar/Sisa/Status/Ket + Lihat
+  const span = 13 + cols.length * 2; // total kolom: pilih + 2 ACC + Tgl/No/Nama + (qty,Harga)×barang + Total/TglByr/Dibayar/Sisa/Status/Ket + Aksi
 
   // Export daftar (filter yang tampil) -> Excel format sheet lama (util bersama dengan halaman Import).
   const exportExcel = () => downloadXlsx(`${isSale ? 'Penjualan' : 'Pembelian'} ${f.from} sd ${f.to}.xlsx`, [invoiceSheetSpec(rows, cols, isSale, isSale ? 'Penjualan' : 'Pembelian')]);
@@ -145,6 +186,14 @@ export default function InvoicesPage({ kind }) {
       </PageTitle>
       {pullOpen && <ApgPull onClose={() => setPullOpen(false)} onDone={() => list.reload()} />}
       {esbMsg && <div className={`mb-3 flex items-start justify-between gap-2 rounded border p-2 text-sm ${/TIDAK|Dilewati|Gagal/.test(esbMsg) ? 'border-amber-300 bg-amber-50' : 'border-emerald-300 bg-emerald-50'}`}><span>{esbMsg}</span><button className='text-slate-500' onClick={() => setEsbMsg(null)} title='Tutup'>✕</button></div>}
+      {delMsg && <div className={`mb-3 flex items-start justify-between gap-2 rounded border p-2 text-sm ${/gagal/.test(delMsg) ? 'border-amber-300 bg-amber-50' : 'border-emerald-300 bg-emerald-50'}`}><span>{delMsg}</span><button className='text-slate-500' onClick={() => setDelMsg(null)} title='Tutup'>✕</button></div>}
+      {canDeleteFeat && sel.size > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm">
+          <span><b>{sel.size}</b> {noun} dipilih.</span>
+          <button className="rounded bg-red-600 px-3 py-1 font-semibold text-white hover:bg-red-700" onClick={bulkDelete}>🗑 Hapus terpilih ({sel.size})</button>
+          <button className="text-slate-600 hover:underline" onClick={() => setSel(new Set())}>Batal pilih</button>
+        </div>
+      )}
       <div className="card mb-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
         <label><span className="lbl">Dari</span><input type="date" className="inp" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></label>
         <label><span className="lbl">Sampai</span><input type="date" className="inp" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></label>
@@ -169,17 +218,18 @@ export default function InvoicesPage({ kind }) {
         <table className="sheet w-full border-collapse">
           <thead className="sticky top-0">
             <tr>
+              <th rowSpan={2} className="text-center" title="Pilih untuk hapus massal">{canDeleteFeat ? <input type="checkbox" checked={allSelected} disabled={!selectableIds.length} onChange={toggleAll} title="Pilih semua yang boleh dihapus" /> : null}</th>
               <th rowSpan={2} title="Disetujui Manager">ACC<br />Mgr</th><th rowSpan={2} title="Divalidasi &amp; dikunci CEO">ACC<br />CEO</th>
               <th rowSpan={2}>Tanggal</th><th rowSpan={2}>No {isSale ? 'Inv' : 'Nota'}</th><th rowSpan={2}>{isSale ? 'Customer' : 'Supplier'}</th>
               {cols.map((c) => <th key={c.id} colSpan={2}>{c.name}</th>)}
-              <th rowSpan={2}>Total</th><th rowSpan={2}>Tgl Byr</th><th rowSpan={2}>Dibayar</th><th rowSpan={2}>Sisa</th><th rowSpan={2}>Status</th><th rowSpan={2}>Keterangan</th><th rowSpan={2}>Lihat</th>
+              <th rowSpan={2}>Total</th><th rowSpan={2}>Tgl Byr</th><th rowSpan={2}>Dibayar</th><th rowSpan={2}>Sisa</th><th rowSpan={2}>Status</th><th rowSpan={2}>Keterangan</th><th rowSpan={2}>Aksi</th>
             </tr>
             <tr>{cols.flatMap((c) => [<th key={c.id + 'q'}>{c.unit_name}</th>, <th key={c.id + 'h'}>Harga</th>])}</tr>
           </thead>
           <tbody>
             {canInsert && (
               <tr className="bg-emerald-50">
-                <td /><td />
+                <td /><td /><td />
                 <td className="p-0"><input type="date" className="inp h-8" value={nw.date} onChange={(e) => setNw({ ...nw, date: e.target.value })} title="Tanggal invoice baru" /></td>
                 <td className="text-center text-[11px] text-slate-400">(otomatis)</td>
                 <td className="p-0"><input list={`party-${kind}`} className="inp h-8" placeholder={`+ ${isSale ? 'Customer' : 'Supplier'}…`} value={nw.party} onChange={(e) => setNw({ ...nw, party: e.target.value })} /></td>
@@ -198,7 +248,10 @@ export default function InvoicesPage({ kind }) {
               const warn = r.diffOpen || r.dupOpen || r.zeroPriceLines > 0;
               const mutable = rowMutable(r);
               return (
-                <tr key={r.id} className={`hover:bg-sky-50/40 ${ROW_BG[r.status]}`}>
+                <tr key={r.id} className={`hover:bg-sky-50/40 ${sel.has(r.id) ? 'bg-red-50' : ROW_BG[r.status]}`}>
+                  <td className="text-center">{rowDeletable(r)
+                    ? <input type="checkbox" checked={sel.has(r.id)} disabled={saving[r.id]} onChange={() => toggleSel(r.id)} title="Pilih untuk hapus massal" />
+                    : <input type="checkbox" disabled title={delReason(r) || 'Tidak bisa dihapus'} />}</td>
                   <td className="text-center"><input type="checkbox" checked={!!r.wf_mgr} disabled={!perms[`${F}.approve`] || r.wf_locked || saving[r.id]} onChange={() => toggleMgr(r)} title={r.wf_mgr ? `ACC Manager: ${r.wf_mgr.name} · ${tgl(r.wf_mgr.at)}` : (perms[`${F}.approve`] ? 'Centang untuk setujui (Manager)' : 'Belum di-ACC Manager')} /></td>
                   <td className="text-center"><input type="checkbox" checked={!!r.wf_ceo} disabled={!perms[`${F}.release`] || !r.wf_mgr || saving[r.id]} onChange={() => toggleCeo(r)} title={r.wf_ceo ? `Validasi CEO: ${r.wf_ceo.name} · ${tgl(r.wf_ceo.at)}` : (r.wf_mgr ? (perms[`${F}.release`] ? 'Centang untuk validasi & kunci (CEO)' : 'Belum divalidasi CEO') : 'Harus di-ACC Manager dulu')} /></td>
                   <td className="p-0">{mutable ? <input key={`d-${r.date}`} type="date" className="inp h-8" defaultValue={r.date} onBlur={(e) => commitDate(r, e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} /> : tgl(r.date)}</td>
@@ -219,7 +272,14 @@ export default function InvoicesPage({ kind }) {
                   <td className={`text-right ${r.outstanding ? 'font-semibold' : ''}`}>{rp(r.outstanding || '')}</td>
                   <td><StatusBadge status={r.status} />{warn && <span title={r.diffOpen ? `Selisih total sheet ${rp(r.importDiff)} belum dijustifikasi` : r.dupOpen ? 'No Inv dobel belum diberi catatan' : 'Ada harga kosong'} className="ml-1 text-red-600">⚠</span>}</td>
                   <td className="max-w-[280px] truncate" title={[r.po_ref, r.notes].filter(Boolean).join(' | ')}>{[r.po_ref, r.notes].filter(Boolean).join(' | ')}</td>
-                  <td className="whitespace-nowrap text-center">{saving[r.id] ? <span title="Menyimpan…">…</span> : rowErr[r.id] ? <span className="text-red-600" title={rowErr[r.id]}>⚠</span> : null} <Link to={`/invoice/${r.id}`} title="Lihat detail / cetak" className="text-sky-600 hover:underline">👁</Link></td>
+                  <td className="whitespace-nowrap text-center">
+                    {saving[r.id] ? <span title="Menyimpan…">…</span> : rowErr[r.id] ? <span className="text-red-600" title={rowErr[r.id]}>⚠</span> : null}
+                    <Link to={`/invoice/${r.id}`} title="Lihat detail / cetak / pembayaran / retur" className="text-sky-600 hover:underline">👁</Link>
+                    {rowMutable(r) && <Link to={`/invoice/${r.id}/edit`} title="Edit di form lengkap" className="ml-1.5 text-sky-600 hover:underline">✏️</Link>}
+                    {rowDeletable(r)
+                      ? <button type="button" onClick={() => delRow(r)} disabled={saving[r.id]} title={`Hapus ${noun} ini`} className="ml-1.5 text-red-600 hover:underline">🗑</button>
+                      : <span className="ml-1.5 cursor-not-allowed opacity-30" title={delReason(r) || 'Tidak bisa dihapus'}>🗑</span>}
+                  </td>
                 </tr>
               );
             })}
@@ -227,7 +287,7 @@ export default function InvoicesPage({ kind }) {
           {rows.length > 0 && (
             <tfoot>
               <tr className="bg-slate-100 font-semibold">
-                <td colSpan={5}>{rows.length} {isSale ? 'invoice' : 'nota'}</td>
+                <td colSpan={6}>{rows.length} {isSale ? 'invoice' : 'nota'}</td>
                 {cols.flatMap((c) => {
                   const ls = rows.flatMap((r) => r.lines.filter((l) => l.item_id === c.id));
                   const units = [...new Set(ls.map((l) => l.unit_name))];
@@ -240,7 +300,7 @@ export default function InvoicesPage({ kind }) {
         </table>
       </div>
       </div>
-      <p className="mt-2 text-xs text-slate-500">Isi langsung di sel (Tanggal, jumlah &amp; Harga) seperti Excel — tersimpan saat pindah sel / Enter; ketik <b>0</b> pada jumlah untuk membuang barang dari invoice. Baris paling atas = buat invoice baru. 👁 = buka detail / cetak / pembayaran / retur. Centang <b>ACC Mgr</b> / <b>ACC CEO</b> untuk menyetujui (hanya yang berwenang; CEO setelah Manager). Sel "campur" (beberapa harga/satuan) &amp; dokumen terkunci/ter-ACC hanya bisa diubah lewat 👁 detail. Warna baris: hijau = lunas, kuning = sebagian, ungu = lebih bayar. ⚠ = selisih / No Inv dobel / harga kosong.</p>
+      <p className="mt-2 text-xs text-slate-500">Isi langsung di sel (Tanggal, jumlah &amp; Harga) seperti Excel — tersimpan saat pindah sel / Enter; ketik <b>0</b> pada jumlah untuk membuang barang dari invoice. Baris paling atas = buat invoice baru. Kolom <b>Aksi</b>: 👁 buka detail / cetak / pembayaran / retur, ✏️ edit di form lengkap, 🗑 hapus (hanya kalau belum dibayar &amp; belum terkunci). Centang kolom paling kiri untuk pilih beberapa lalu <b>Hapus terpilih</b>. Centang <b>ACC Mgr</b> / <b>ACC CEO</b> untuk menyetujui (hanya yang berwenang; CEO setelah Manager). Sel "campur" (beberapa harga/satuan) &amp; dokumen terkunci/ter-ACC hanya bisa diubah lewat 👁 detail. Warna baris: hijau = lunas, kuning = sebagian, ungu = lebih bayar. ⚠ = selisih / No Inv dobel / harga kosong.</p>
     </div>
   );
 }
