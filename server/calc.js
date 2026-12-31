@@ -97,7 +97,83 @@ function parseDate(v) {
   return null;
 }
 
-module.exports = { round2, EPS, WRITEOFF_APPROVAL_LIMIT, lineTotal, summarize, addDays, daysBetween, agingBucket, AGING_BUCKETS, parseNumber, parseDate };
+// ===== Cek Qty Beli ↔ Jual GTA (laporan v5.11) =====
+// Membandingkan qty PEMBELIAN GTA (dari "APG / Farm") vs PENJUALAN GTA ke customer akhir.
+// Keduanya dibuat "Tarik dari APG" (server/routes/gta.js) dan tertaut lewat source_invoice_id
+// (= id penjualan APG asal) yang SAMA. Jadi pasangan beli↔jual bersifat intrinsik — tak perlu
+// pemetaan nama. Customer akhir diambil dari nota penjualan (party_name).
+//   HH (Hari-Hari): qty jual tersimpan sudah = kg×1,02 + susut HANYA bila hh_susut != null
+//   (dihitung saat import). Aturan user: beli dibandingkan dengan kg×1,02; susut dianggap wajar
+//   (selisih positif ≈ susut tidak di-flag). Penanda "sudah dinaikkan" = hh_susut != null (BUKAN hh_branch;
+//   nota hasil tarik menyalin qty apa adanya dengan hh_susut NULL).
+const HH_MARKUP = 1.02;
+const qtyKg = (l) => (Number(l.kg_per_unit) ? Number(l.qty) * Number(l.kg_per_unit) : Number(l.qty));
+const qtyUnit = (l) => (Number(l.kg_per_unit) ? 'kg' : l.unit_name);
+// Ringkas baris invoice -> Map(key -> {item, unit, qty}) dalam kg bila satuan punya kg_per_unit.
+function itemsOf(inv) {
+  const m = new Map();
+  for (const l of inv.lines || []) {
+    const item = l.item_name, unit = qtyUnit(l), key = `${item}\u0000${unit}`;
+    const e = m.get(key) || { item, unit, qty: 0 };
+    e.qty = round2(e.qty + qtyKg(l));
+    m.set(key, e);
+  }
+  return m;
+}
+
+function qtyCheckRows(sales, purchases, eps = 0.01) {
+  const purBySrc = new Map();
+  for (const p of purchases) if (p.source_invoice_id != null) purBySrc.set(p.source_invoice_id, p);
+  const saleSrc = new Set(sales.map((s) => s.source_invoice_id).filter((x) => x != null));
+  const rowsM = new Map();
+  const orphanSales = [];
+  const orphanPurchases = [];
+  const itemList = (inv) => [...itemsOf(inv).values()].map(({ item, unit, qty }) => ({ item, unit, qty }));
+
+  for (const s of sales) {
+    const pur = s.source_invoice_id != null ? purBySrc.get(s.source_invoice_id) : null;
+    if (!pur) { orphanSales.push({ number: s.number, date: s.date, customer: s.party_name, items: itemList(s) }); continue; }
+    const hh = s.hh_susut != null;
+    const sItems = itemsOf(s);
+    const pItems = itemsOf(pur);
+    for (const key of new Set([...sItems.keys(), ...pItems.keys()])) {
+      const meta = sItems.get(key) || pItems.get(key);
+      const rk = `${s.party_name}\u0000${s.date}\u0000${key}`;
+      const row = rowsM.get(rk) || { customer: s.party_name, date: s.date, item: meta.item, unit: meta.unit, bought: 0, sold: 0, hh: false, susut: 0 };
+      row.bought = round2(row.bought + (pItems.get(key)?.qty || 0));
+      row.sold = round2(row.sold + (sItems.get(key)?.qty || 0));
+      if (hh) row.hh = true;
+      rowsM.set(rk, row);
+    }
+    if (hh) { // susut seluruh invoice (ditaruh di baris pertama saat import) -> catat di item penjualan pertama
+      const firstKey = [...sItems.keys()][0];
+      const r = firstKey && rowsM.get(`${s.party_name}\u0000${s.date}\u0000${firstKey}`);
+      if (r) r.susut = round2(r.susut + (Number(s.hh_susut) || 0));
+    }
+  }
+  for (const p of purchases) {
+    if (p.source_invoice_id != null && saleSrc.has(p.source_invoice_id)) continue;
+    orphanPurchases.push({ number: p.number, date: p.date, items: itemList(p) });
+  }
+
+  const rows = [...rowsM.values()].map((r) => {
+    const expected = r.hh ? round2(r.bought * HH_MARKUP) : r.bought;
+    const selisih = round2(r.sold - expected);
+    let status;
+    if (r.hh) status = selisih < -eps ? 'kurang' : 'cocok'; // lebih (≈ susut) wajar
+    else status = Math.abs(selisih) <= eps ? 'cocok' : (selisih > 0 ? 'lebih' : 'kurang');
+    return { ...r, expected, selisih, status };
+  }).sort((a, b) => a.customer.localeCompare(b.customer) || a.date.localeCompare(b.date) || a.item.localeCompare(b.item));
+
+  const totals = {
+    bought: round2(rows.reduce((s, r) => s + r.bought, 0)),
+    sold: round2(rows.reduce((s, r) => s + r.sold, 0)),
+    beda: rows.filter((r) => r.status !== 'cocok').length,
+  };
+  return { rows, orphanSales, orphanPurchases, totals };
+}
+
+module.exports = { round2, EPS, WRITEOFF_APPROVAL_LIMIT, lineTotal, summarize, addDays, daysBetween, agingBucket, AGING_BUCKETS, parseNumber, parseDate, qtyCheckRows };
 
 // Tanggal hari ini menurut WIB (server Railway berjalan di UTC).
 const todayWIB = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });

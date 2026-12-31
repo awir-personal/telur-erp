@@ -309,3 +309,57 @@ test('export ESB Sales: setelan diskon % & alias KUSTOM (dari Pengaturan) mengga
   assert.equal(base.aoa[2][2], 'Toko Mawar Cabang A');
   assert.equal(base.aoa[2][20], '');
 });
+
+// Cek Qty Beli ↔ Jual GTA (v5.11): pasangan via source_invoice_id, HH ×1,02, dan orphan.
+test('qtyCheckRows: cocok 1:1, selisih, HH ×1,02 (susut wajar), orphan jual & beli', () => {
+  const L = (item, qty, kg_per_unit = null, unit_name = 'kg') => ({ item_name: item, unit_name, kg_per_unit, qty });
+  const sales = [
+    { number: 'S1', date: '2026-04-01', party_name: 'Toko A', source_invoice_id: 11, hh_susut: null, lines: [L('Telor Curah', 100)] },
+    { number: 'S2', date: '2026-04-02', party_name: 'Toko B', source_invoice_id: 12, hh_susut: null, lines: [L('Telor Curah', 90)] }, // kurang jual
+    { number: 'S3', date: '2026-04-03', party_name: 'Hari-Hari Kalideres', source_invoice_id: 13, hh_susut: '1.400', lines: [L('Telor Curah', 103.4)] }, // 100×1,02 + susut 1,4
+    { number: 'S9', date: '2026-04-09', party_name: 'Toko C', source_invoice_id: null, hh_susut: null, lines: [L('Telor Curah', 50)] }, // orphan jual
+  ];
+  const purchases = [
+    { number: 'P1', date: '2026-04-01', party_name: 'APG / Farm', source_invoice_id: 11, hh_susut: null, lines: [L('Telor Curah', 100)] },
+    { number: 'P2', date: '2026-04-02', party_name: 'APG / Farm', source_invoice_id: 12, hh_susut: null, lines: [L('Telor Curah', 100)] },
+    { number: 'P3', date: '2026-04-03', party_name: 'APG / Farm', source_invoice_id: 13, hh_susut: null, lines: [L('Telor Curah', 100)] },
+    { number: 'P8', date: '2026-04-08', party_name: 'APG / Farm', source_invoice_id: 88, hh_susut: null, lines: [L('Telor Curah', 70)] }, // orphan beli
+  ];
+  const d = C.qtyCheckRows(sales, purchases);
+  const by = Object.fromEntries(d.rows.map((r) => [r.customer, r]));
+
+  assert.equal(by['Toko A'].status, 'cocok');
+  assert.equal(by['Toko A'].selisih, 0);
+
+  assert.equal(by['Toko B'].bought, 100);
+  assert.equal(by['Toko B'].sold, 90);
+  assert.equal(by['Toko B'].selisih, -10);
+  assert.equal(by['Toko B'].status, 'kurang');
+
+  const hh = by['Hari-Hari Kalideres'];
+  assert.equal(hh.hh, true);
+  assert.equal(hh.expected, 102); // 100 × 1,02 (mutasi markup -> gagal di sini)
+  assert.equal(hh.selisih, 1.4);
+  assert.equal(hh.susut, 1.4);
+  assert.equal(hh.status, 'cocok'); // selisih positif ≈ susut = wajar
+
+  assert.equal(d.orphanSales.length, 1);
+  assert.equal(d.orphanSales[0].customer, 'Toko C');
+  assert.equal(d.orphanPurchases.length, 1);
+  assert.equal(d.orphanPurchases[0].number, 'P8');
+
+  assert.equal(d.totals.beda, 1); // hanya Toko B
+  assert.equal(d.totals.bought, 300); // A+B+HH = 100+100+100
+  assert.equal(d.totals.sold, 293.4); // 100+90+103,4
+});
+
+test('qtyCheckRows: satuan dikonversi ke kg (kg_per_unit)', () => {
+  const peti = (qty) => ({ item_name: 'Telor Peti', unit_name: 'peti', kg_per_unit: 15, qty });
+  const sales = [{ number: 'S1', date: '2026-05-01', party_name: 'Toko D', source_invoice_id: 21, hh_susut: null, lines: [peti(2)] }];
+  const purchases = [{ number: 'P1', date: '2026-05-01', party_name: 'APG / Farm', source_invoice_id: 21, hh_susut: null, lines: [peti(2)] }];
+  const d = C.qtyCheckRows(sales, purchases);
+  assert.equal(d.rows[0].unit, 'kg');
+  assert.equal(d.rows[0].bought, 30); // 2 × 15 kg
+  assert.equal(d.rows[0].sold, 30);
+  assert.equal(d.rows[0].status, 'cocok');
+});

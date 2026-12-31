@@ -1,6 +1,6 @@
 const express = require('express');
 const { requirePerm, can } = require('../auth');
-const { round2, agingBucket, AGING_BUCKETS, addDays, todayWIB, EPS, lineTotal } = require('../calc');
+const { round2, agingBucket, AGING_BUCKETS, addDays, todayWIB, EPS, lineTotal, qtyCheckRows } = require('../calc');
 const { bad, log, tx, loadInvoices } = require('../lib');
 const { parseSheet } = require('../importer');
 const { isDefaultBranch, norm } = require('../hariHari');
@@ -90,6 +90,19 @@ module.exports = function reportRoutes(pool) {
       return { item: it.item, unit: it.unit, opening: round2(it.opening), in: round2(it.in), out: round2(it.out), closing: round2(bal), days };
     });
     res.json({ from, to, items: out });
+  });
+
+  // Cek Qty Beli ↔ Jual GTA (v5.11): bandingkan pembelian GTA (dari APG) vs penjualan GTA, per
+  // customer × tanggal × barang, ditaut lewat source_invoice_id ("Tarik dari APG"). GTA saja —
+  // di APG (perusahaan 1) fitur ini tak berlaku (penjualan APG non-GTA diabaikan, sesuai keputusan user).
+  const APG = 1;
+  r.get('/reports/qty-check', requirePerm('laporan.view'), async (req, res) => {
+    const from = req.query.from || addDays(todayWIB(), -30);
+    const to = req.query.to || todayWIB();
+    if (req.cid === APG) return res.json({ inApg: true, from, to, rows: [], orphanSales: [], orphanPurchases: [], totals: { bought: 0, sold: 0, beda: 0 } });
+    const sales = await loadInvoices(pool, req.cid, 'i.kind = "sale" AND i.date BETWEEN ? AND ?', [from, to]);
+    const purchases = await loadInvoices(pool, req.cid, 'i.kind = "purchase" AND i.date BETWEEN ? AND ?', [from, to]);
+    res.json({ inApg: false, from, to, ...qtyCheckRows(sales, purchases) });
   });
 
   // ===== Import sheet penjualan =====

@@ -11,8 +11,10 @@ const OPS_TABS = [['piutang', 'Umur Piutang'], ['hutang', 'Umur Hutang'], ['marg
 const FIN_TABS = [['labarugi', 'Laba Rugi'], ['neraca', 'Neraca'], ['aruskas', 'Arus Kas'], ['jurnal', 'Jurnal'], ['bukubesar', 'Buku Besar']];
 
 export default function ReportsPage() {
-  const { perms } = useAuth();
-  const TABS = perms['laporan.view'] ? [...OPS_TABS, ...FIN_TABS] : [];
+  const { perms, company } = useAuth();
+  // Cek Qty Beli↔Jual hanya untuk GTA (pembelian dari APG); di APG fitur ini tak berlaku.
+  const qtyTab = company?.code !== 'APG' ? [['qtycek', 'Cek Qty Beli↔Jual']] : [];
+  const TABS = perms['laporan.view'] ? [...OPS_TABS, ...qtyTab, ...FIN_TABS] : [];
   const [tab, setTab] = useState('piutang');
   return (
     <div>
@@ -26,6 +28,7 @@ export default function ReportsPage() {
         {tab === 'hutang' && <Aging kind="purchase" />}
         {tab === 'margin' && <Margin />}
         {tab === 'stok' && <Stock />}
+        {tab === 'qtycek' && <QtyCheck />}
         {tab === 'labarugi' && <ProfitLoss />}
         {tab === 'neraca' && <BalanceSheet />}
         {tab === 'aruskas' && <CashFlow />}
@@ -153,6 +156,82 @@ function Stock() {
                   <td className="font-medium">{x.item}</td><td>{x.unit}</td><td className="text-right">{qty(x.opening)}</td><td className="text-right">{qty(x.in)}</td><td className="text-right">{qty(x.out)}</td>
                   <td className={`text-right font-semibold ${Math.abs(x.closing) > 0.0005 ? 'bg-amber-100 text-amber-800' : 'text-green-700'}`}>{qty(x.closing)}</td>
                 </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// v5.11: Cek Qty Beli ↔ Jual GTA. Pasangan dibuat lewat "Tarik dari APG" (tautan source_invoice_id).
+const QC_CLR = { cocok: 'text-green-700', lebih: 'text-amber-700', kurang: 'text-red-600 font-semibold' };
+const QC_LBL = { cocok: 'cocok', lebih: 'lebih jual', kurang: 'kurang jual' };
+
+function QtyCheck() {
+  const [v, set] = useState({ from: addDays(today(), -30), to: today() });
+  const r = useLoad(() => get('/reports/qty-check' + qs(v)), [v.from, v.to]);
+  const d = r.data;
+  return (
+    <div>
+      <Range v={v} set={set} />
+      {d && !d.inApg && d.rows.length > 0 && (
+        <div className="mb-3">
+          <button className="btn-ghost" onClick={() => downloadXlsx(`Cek Qty Beli-Jual ${v.from}..${v.to}.xlsx`, [{
+            name: 'Cek Qty', widths: [26, 11, 20, 11, 11, 11, 11, 11],
+            aoa: [['Customer', 'Tanggal', 'Barang', 'Qty beli', 'Qty jual', 'Seharusnya', 'Selisih', 'Status'],
+              ...d.rows.map((x) => [x.customer, xlDate(x.date), x.item + (x.hh ? ' (HH)' : ''), x.bought, x.sold, x.expected, x.selisih, QC_LBL[x.status]])],
+          }])}>⬇ Excel</button>
+        </div>
+      )}
+      <ErrorBox error={r.error} />
+      {d?.inApg && <p className="rounded bg-sky-50 p-2 text-sm text-sky-800">Laporan ini khusus perusahaan GTA (pembelian dari APG). Pilih GTA di pilihan perusahaan pada header.</p>}
+      {d && !d.inApg && (<>
+        <p className="mb-2 rounded bg-sky-50 p-2 text-xs text-sky-800">Membandingkan <b>qty beli</b> (pembelian GTA dari APG) vs <b>qty jual</b> (penjualan GTA ke customer), dipasangkan lewat "Tarik dari APG" per customer × tanggal × barang. Hari-Hari (HH): beli dibandingkan dengan <b>kg×1,02</b> — selisih positif ≈ susut dianggap wajar. Satuan dengan konversi kg dihitung dalam kg.</p>
+        <div className="overflow-x-auto rounded border border-slate-300 bg-white">
+          <table className="sheet w-full border-collapse">
+            <thead><tr><th>Customer</th><th>Tanggal</th><th>Barang</th><th>Qty beli</th><th>Qty jual</th><th>Seharusnya</th><th>Selisih</th><th>Status</th></tr></thead>
+            <tbody>
+              {!d.rows.length && <tr><td colSpan={8} className="p-3 text-center text-slate-500">Tidak ada data tertaut pada rentang ini</td></tr>}
+              {d.rows.map((x, i) => (
+                <tr key={i} className={x.status === 'kurang' ? 'bg-red-50' : x.status === 'lebih' ? 'bg-amber-50' : ''}>
+                  <td className="font-medium">{x.customer}</td><td className="whitespace-nowrap">{tgl(x.date)}</td><td>{x.item}{x.hh ? ' · HH' : ''}</td>
+                  <td className="whitespace-nowrap text-right">{qty(x.bought)} {x.unit}</td>
+                  <td className="whitespace-nowrap text-right">{qty(x.sold)} {x.unit}</td>
+                  <td className="text-right text-slate-500">{qty(x.expected)}</td>
+                  <td className={`whitespace-nowrap text-right ${QC_CLR[x.status]}`}>{qty(x.selisih)}{x.hh && x.susut ? ` (susut ${qty(x.susut)})` : ''}</td>
+                  <td className={QC_CLR[x.status]}>{QC_LBL[x.status]}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot><tr className="bg-slate-100 font-semibold"><td colSpan={3}>Total ({d.totals.beda} beda)</td><td className="text-right">{qty(d.totals.bought)}</td><td className="text-right">{qty(d.totals.sold)}</td><td colSpan={3} /></tr></tfoot>
+          </table>
+        </div>
+        {(d.orphanSales.length > 0 || d.orphanPurchases.length > 0) && (
+          <div className="mt-3 grid gap-3 md:grid-cols-2">
+            <OrphanBox title="Jual tanpa pembelian tertaut" rows={d.orphanSales} showCust />
+            <OrphanBox title="Beli belum ada penjualan" rows={d.orphanPurchases} />
+          </div>
+        )}
+        <p className="mt-2 text-xs text-slate-500">Pasangan beli↔jual dibuat saat "Tarik dari APG". "Jual tanpa pembelian tertaut" = nota penjualan manual atau sumbernya tak ada. "Beli belum ada penjualan" = sudah ditarik dari APG tapi draft penjualannya belum dibuat (customer APG belum dipetakan ke customer GTA). <b>Inti dulu</b>: toleransi harga, petunjuk beda tanggal, dan justifikasi tersimpan belum termasuk.</p>
+      </>)}
+    </div>
+  );
+}
+
+function OrphanBox({ title, rows, showCust }) {
+  return (
+    <div className="rounded border border-slate-300 bg-white">
+      <div className="border-b border-slate-200 bg-slate-50 px-2 py-1 text-sm font-semibold">{title} ({rows.length})</div>
+      {!rows.length ? <p className="p-2 text-xs text-slate-500">Tidak ada</p> : (
+        <div className="overflow-x-auto">
+          <table className="sheet w-full border-collapse text-xs">
+            <thead><tr><th>No</th><th>Tgl</th>{showCust && <th>Customer</th>}<th>Barang</th></tr></thead>
+            <tbody>
+              {rows.map((x, i) => (
+                <tr key={i}><td className="whitespace-nowrap">{x.number}</td><td className="whitespace-nowrap">{tgl(x.date)}</td>{showCust && <td>{x.customer}</td>}
+                  <td>{x.items.map((it) => `${qty(it.qty)} ${it.unit} ${it.item}`).join(', ')}</td></tr>
               ))}
             </tbody>
           </table>
