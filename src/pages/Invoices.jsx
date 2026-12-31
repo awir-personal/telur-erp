@@ -274,8 +274,9 @@ export default function InvoicesPage({ kind }) {
                   <td className="max-w-[280px] truncate" title={[r.po_ref, r.notes].filter(Boolean).join(' | ')}>{[r.po_ref, r.notes].filter(Boolean).join(' | ')}</td>
                   <td className="whitespace-nowrap text-center">
                     {saving[r.id] ? <span title="Menyimpan…">…</span> : rowErr[r.id] ? <span className="text-red-600" title={rowErr[r.id]}>⚠</span> : null}
-                    <Link to={`/invoice/${r.id}`} title="Lihat detail / cetak / pembayaran / retur" className="text-sky-600 hover:underline">👁</Link>
+                    <Link to={`/invoice/${r.id}`} title="Lihat detail / pembayaran / retur" className="text-sky-600 hover:underline">👁</Link>
                     {rowMutable(r) && <Link to={`/invoice/${r.id}/edit`} title="Edit di form lengkap" className="ml-1.5 text-sky-600 hover:underline">✏️</Link>}
+                    <Link to={`/invoice/${r.id}/cetak`} title="Cetak / simpan PDF" className="ml-1.5 text-sky-600 hover:underline">🖨️</Link>
                     {rowDeletable(r)
                       ? <button type="button" onClick={() => delRow(r)} disabled={saving[r.id]} title={`Hapus ${noun} ini`} className="ml-1.5 text-red-600 hover:underline">🗑</button>
                       : <span className="ml-1.5 cursor-not-allowed opacity-30" title={delReason(r) || 'Tidak bisa dihapus'}>🗑</span>}
@@ -300,7 +301,7 @@ export default function InvoicesPage({ kind }) {
         </table>
       </div>
       </div>
-      <p className="mt-2 text-xs text-slate-500">Isi langsung di sel (Tanggal, jumlah &amp; Harga) seperti Excel — tersimpan saat pindah sel / Enter; ketik <b>0</b> pada jumlah untuk membuang barang dari invoice. Baris paling atas = buat invoice baru. Kolom <b>Aksi</b>: 👁 buka detail / cetak / pembayaran / retur, ✏️ edit di form lengkap, 🗑 hapus (hanya kalau belum dibayar &amp; belum terkunci). Centang kolom paling kiri untuk pilih beberapa lalu <b>Hapus terpilih</b>. Centang <b>ACC Mgr</b> / <b>ACC CEO</b> untuk menyetujui (hanya yang berwenang; CEO setelah Manager). Sel "campur" (beberapa harga/satuan) &amp; dokumen terkunci/ter-ACC hanya bisa diubah lewat 👁 detail. Warna baris: hijau = lunas, kuning = sebagian, ungu = lebih bayar. ⚠ = selisih / No Inv dobel / harga kosong.</p>
+      <p className="mt-2 text-xs text-slate-500">Isi langsung di sel (Tanggal, jumlah &amp; Harga) seperti Excel — tersimpan saat pindah sel / Enter; ketik <b>0</b> pada jumlah untuk membuang barang dari invoice. Baris paling atas = buat invoice baru. Kolom <b>Aksi</b>: 👁 buka detail / pembayaran / retur, ✏️ edit di form lengkap, 🖨️ cetak / simpan PDF, 🗑 hapus (hanya kalau belum dibayar &amp; belum terkunci). Centang kolom paling kiri untuk pilih beberapa lalu <b>Hapus terpilih</b>. Centang <b>ACC Mgr</b> / <b>ACC CEO</b> untuk menyetujui (hanya yang berwenang; CEO setelah Manager). Sel "campur" (beberapa harga/satuan) &amp; dokumen terkunci/ter-ACC hanya bisa diubah lewat 👁 detail. Warna baris: hijau = lunas, kuning = sebagian, ungu = lebih bayar. ⚠ = selisih / No Inv dobel / harga kosong.</p>
     </div>
   );
 }
