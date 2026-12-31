@@ -7,7 +7,7 @@ import { useConfirm } from '../lib/confirm';
 import { METHOD, rp, tgl } from '../format';
 import { downloadXlsx } from '../lib/excel';
 import { invoiceSheetSpec, colsFromRows } from '../lib/sheetExport';
-import { esbSalesFile, esbPurchaseFile } from '../lib/esbExport';
+import { esbSalesFile, esbPurchaseFile, esbSalesOpt } from '../lib/esbExport';
 
 export default function ImportPage() {
   const [wb, setWb] = useState(null); // {name, sheets: {nama: rows}}
@@ -48,9 +48,9 @@ export default function ImportPage() {
   });
   const exportEsbSalesAll = () => ex.run(async () => {
     setExpMsg(null);
-    const [sales, custs] = await Promise.all([fetchInv('sale'), get('/parties?kind=customer')]);
+    const [sales, custs, settings] = await Promise.all([fetchInv('sale'), get('/parties?kind=customer'), get('/settings').catch(() => null)]);
     const termMap = new Map(custs.map((p) => [p.id, Number(p.term_days)]));
-    const { sheet, count, skipped, adjusted } = esbSalesFile(sales, termMap);
+    const { sheet, count, skipped, adjusted } = esbSalesFile(sales, termMap, esbSalesOpt(settings));
     if (!count) { setExpMsg('Tidak ada invoice penjualan pada rentang ini.'); return; }
     await downloadXlsx(`ESB Simple Sales ${exp.from || 'awal'} sd ${exp.to || 'akhir'}.xlsx`, [sheet]);
     setExpMsg(esbText('invoice', 'Sales', count, sheet.aoa.length - 2, skipped, adjusted));

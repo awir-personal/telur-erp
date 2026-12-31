@@ -6,7 +6,7 @@ import { ErrorBox, NumInput, PageTitle, StatusBadge, useAuth, useLoad } from '..
 import { firstOfMonth, qty, rp, tgl, today } from '../format';
 import { downloadXlsx } from '../lib/excel';
 import { invoiceSheetSpec } from '../lib/sheetExport';
-import { esbSalesFile, esbPurchaseFile } from '../lib/esbExport';
+import { esbSalesFile, esbPurchaseFile, esbSalesOpt } from '../lib/esbExport';
 import { useConfirm } from '../lib/confirm';
 import ApgPull from '../components/ApgPull';
 
@@ -165,7 +165,9 @@ export default function InvoicesPage({ kind }) {
   const exportEsbRun = async () => {
     const plist = await get('/parties?kind=' + (isSale ? 'customer' : 'supplier'));
     const termMap = new Map(plist.map((p) => [p.id, Number(p.term_days)]));
-    const { sheet, count, skipped, adjusted } = isSale ? esbSalesFile(rows, termMap) : esbPurchaseFile(rows, termMap);
+    const { sheet, count, skipped, adjusted } = isSale
+      ? esbSalesFile(rows, termMap, esbSalesOpt(await get('/settings').catch(() => null)))
+      : esbPurchaseFile(rows, termMap);
     if (count) await downloadXlsx(`ESB Simple ${isSale ? 'Sales' : 'Purchase'} ${f.from || 'awal'} sd ${f.to || 'akhir'}.xlsx`, [sheet]);
     setEsbMsg([
       `${count} ${isSale ? 'invoice' : 'nota'} (${sheet.aoa.length - (isSale ? 2 : 1)} baris barang) di-export ke format ESB Simple ${isSale ? 'Sales' : 'Purchase'}.`,

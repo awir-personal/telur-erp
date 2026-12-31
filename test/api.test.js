@@ -921,3 +921,16 @@ test('v5.5.0 RBAC granular: admin tanpa Dashboard/Laporan, peran view-only tak b
   // (viewer tak punya izin peran.insert sama sekali → 403 lebih dulu)
   assert.equal((await call('POST', '/roles', { name: 'X', perms: ['penjualan.insert'] }, tok)).status, 403);
 });
+
+test('setelan ESB (diskon % + alias) disimpan & dibaca per perusahaan, disaring tipe/rentang', async () => {
+  // nilai valid bolak-balik
+  await ok(call('PUT', '/settings', { esb_discounts: { 'PT. Mawar': 0.5 }, esb_aliases: [{ contains: 'mawar', customer: 'PT. Mawar' }] }, S.master));
+  let s = await ok(call('GET', '/settings', null, S.master));
+  assert.deepEqual(s.esb_discounts, { 'PT. Mawar': 0.5 });
+  assert.deepEqual(s.esb_aliases, [{ contains: 'mawar', customer: 'PT. Mawar' }]);
+  // sanitasi: diskon di luar 0..100 & nama kosong dibuang; alias tanpa contains/customer dibuang
+  await ok(call('PUT', '/settings', { esb_discounts: { OK: 10, Bad: 200, '': 5 }, esb_aliases: [{ contains: 'x', customer: 'PT X' }, { contains: '', customer: 'Y' }, { contains: 'z', customer: '' }] }, S.master));
+  s = await ok(call('GET', '/settings', null, S.master));
+  assert.deepEqual(s.esb_discounts, { OK: 10 });
+  assert.deepEqual(s.esb_aliases, [{ contains: 'x', customer: 'PT X' }]);
+});

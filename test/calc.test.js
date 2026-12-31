@@ -295,3 +295,17 @@ test('export ESB Simple Sales (esbTemplate): 2 baris atas persis, Hari-Hari -> "
   const al = erpSalesAoa([{ number: 'A-1', date: '2026-05-01', party_id: 5, party_name: 'Tip Top Pasar Festival', hh_branch: 0, ref_pi: '', po_ref: '', ref_gr: '', hh_disc: 0, adjusted: 0, lines: [L('Telur Curah', 10, 1000)] }], { termOf: () => 30 });
   assert.equal(al.aoa[2][2], 'PT. Tip Top');
 });
+
+test('export ESB Sales: setelan diskon % & alias KUSTOM (dari Pengaturan) menggantikan default', async () => {
+  const { erpSalesAoa } = await import('../src/lib/esbTemplate.mjs');
+  const L = (item_name, qty, price) => ({ item_name, unit_name: 'kg', qty, price });
+  const invs = [{ number: 'C-1', date: '2026-06-01', party_id: 7, party_name: 'Toko Mawar Cabang A', hh_branch: 0, ref_pi: '', po_ref: '', ref_gr: '', hh_disc: 0, adjusted: 0, lines: [L('Telur Curah', 10, 1000)] }];
+  // alias kustom "mawar" -> "PT. Mawar" + diskon kustom 0,5%
+  const r = erpSalesAoa(invs, { termOf: () => 30, discounts: { 'PT. Mawar': 0.5 }, aliases: [{ contains: 'mawar', customer: 'PT. Mawar' }] });
+  assert.equal(r.aoa[2][2], 'PT. Mawar'); // Customer pakai alias kustom
+  assert.equal(r.aoa[2][20], 0.5);        // Disc % pakai diskon kustom
+  // falsifiable: TANPA setelan, default tak mengenal customer ini -> nama asli & Disc % kosong
+  const base = erpSalesAoa(invs, { termOf: () => 30 });
+  assert.equal(base.aoa[2][2], 'Toko Mawar Cabang A');
+  assert.equal(base.aoa[2][20], '');
+});

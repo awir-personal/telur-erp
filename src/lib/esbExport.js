@@ -13,9 +13,18 @@ const termOfFrom = (termMap) => (inv) => {
 };
 
 // invoices = GET /invoices?kind=sale. -> { sheet, count, skipped, adjusted, notes } (sheet = argumen downloadXlsx).
-export function esbSalesFile(invoices, termMap) {
-  const r = erpSalesAoa(invoices, { termOf: termOfFrom(termMap) });
+// opt = { discounts, aliases } dari Pengaturan (kosong -> default bawaan esbTemplate).
+export function esbSalesFile(invoices, termMap, opt = {}) {
+  const r = erpSalesAoa(invoices, { termOf: termOfFrom(termMap), ...opt });
   return { ...r, sheet: { name: ESB_SALES_SHEET, aoa: r.aoa, widths: SALES_WIDTHS, plainNumbers: true } };
+}
+
+// Ambil setelan diskon/alias ESB dari /settings; hanya kirim yang terisi supaya kosong = default bawaan.
+export function esbSalesOpt(settings) {
+  const opt = {};
+  if (settings && settings.esb_discounts && Object.keys(settings.esb_discounts).length) opt.discounts = settings.esb_discounts;
+  if (settings && Array.isArray(settings.esb_aliases) && settings.esb_aliases.length) opt.aliases = settings.esb_aliases;
+  return opt;
 }
 
 // invoices = GET /invoices?kind=purchase. supplier default "APG / Farm" (konvensi app template).

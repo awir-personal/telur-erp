@@ -3,6 +3,7 @@ import { get, put, getToken } from '../api';
 import { ErrorBox, Field, PageTitle, useAction, useAuth, useLoad } from '../components/ui';
 import { ChangePinForm } from './Login';
 import { waktu } from '../format';
+import { DEFAULT_DISCOUNTS, DEFAULT_ALIASES } from '../lib/esbTemplate.mjs';
 
 export default function SettingsPage() {
   const { perms } = useAuth();
@@ -13,6 +14,7 @@ export default function SettingsPage() {
       <div className="grid gap-3 md:grid-cols-2">
         <div className="card"><h3 className="mb-2 font-semibold">Ganti PIN saya</h3><ChangePinForm /></div>
         {canSettings && <General />}
+        {canSettings && <EsbConfig />}
         {perms['backup.view'] && <Backup />}
       </div>
       {canSettings && <Logs />}
@@ -40,6 +42,80 @@ function General() {
       <ErrorBox error={a.error} />
       {saved && <p className="text-sm text-green-700">Tersimpan.</p>}
       <button className="btn-primary" disabled={a.busy}>Simpan</button>
+    </form>
+  );
+}
+
+// Setelan export ESB Simple Sales per perusahaan: diskon % per nama Customer ESB + alias nama -> Customer ESB.
+// Kosong = pakai default bawaan (Agrinesia 0,25% ; "tip top" -> PT. Tip Top). Dipakai oleh esbSalesFile saat export.
+function EsbConfig() {
+  const { company } = useAuth();
+  const s = useLoad(() => get('/settings'), []);
+  const [disc, setDisc] = useState(null);   // [{name, pct}]
+  const [alias, setAlias] = useState(null); // [{contains, customer}]
+  const [saved, setSaved] = useState(false);
+  const a = useAction();
+  useEffect(() => {
+    if (!s.data) return;
+    const d = s.data.esb_discounts && Object.keys(s.data.esb_discounts).length ? s.data.esb_discounts : DEFAULT_DISCOUNTS;
+    setDisc(Object.entries(d).map(([name, pct]) => ({ name, pct: String(pct) })));
+    const al = Array.isArray(s.data.esb_aliases) && s.data.esb_aliases.length ? s.data.esb_aliases : DEFAULT_ALIASES;
+    setAlias(al.map((x) => ({ contains: x.contains, customer: x.customer })));
+  }, [s.data]);
+  if (!disc || !alias) return <div className="card md:col-span-2"><ErrorBox error={s.error} /></div>;
+  const save = (e) => { e.preventDefault(); setSaved(false); a.run(async () => {
+    const esb_discounts = {};
+    disc.forEach((r) => { const nm = (r.name || '').trim(); const p = Number(r.pct); if (nm && Number.isFinite(p)) esb_discounts[nm] = p; });
+    const esb_aliases = alias.map((r) => ({ contains: (r.contains || '').trim(), customer: (r.customer || '').trim() })).filter((r) => r.contains && r.customer);
+    await put('/settings', { esb_discounts, esb_aliases });
+    setSaved(true); s.reload();
+  }); };
+  const upd = (set, i, patch) => set((xs) => xs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const del = (set, i) => set((xs) => xs.filter((_, j) => j !== i));
+  return (
+    <form className="card space-y-3 md:col-span-2" onSubmit={save}>
+      <h3 className="font-semibold">Export ESB Simple Sales — {company.code}</h3>
+      <p className="text-xs text-slate-500">Dipakai saat <b>⬇ Export ESB Simple Sales</b>. Diskon dicocokkan menurut <b>nama Customer ESB</b> (setelah alias), ditulis di kolom Disc % tiap baris (bukan cabang Hari-Hari). Alias: nama di sistem yang <b>mengandung</b> kata kunci jadi satu Customer ESB (Additional Info tetap nama asli). Kosongkan semua = pakai bawaan.</p>
+
+      <div>
+        <div className="mb-1 flex items-center justify-between"><span className="text-sm font-medium">Diskon % per customer</span>
+          <button type="button" className="btn-ghost py-0.5 text-xs" onClick={() => setDisc((xs) => [...xs, { name: '', pct: '' }])}>+ Baris</button></div>
+        <table className="w-full text-sm">
+          <thead><tr className="text-left text-xs text-slate-500"><th className="font-medium">Nama Customer ESB</th><th className="w-28 font-medium">Diskon %</th><th className="w-10" /></tr></thead>
+          <tbody>
+            {disc.length === 0 && <tr><td colSpan={3} className="py-1 text-xs text-slate-400">Belum ada — klik "+ Baris".</td></tr>}
+            {disc.map((r, i) => (
+              <tr key={i}>
+                <td className="pr-2"><input className="inp h-8" value={r.name} placeholder="PT. Agrinesia Raya" onChange={(e) => upd(setDisc, i, { name: e.target.value })} /></td>
+                <td className="pr-2"><input className="inp h-8" type="number" step="0.01" min="0" max="100" value={r.pct} placeholder="0.25" onChange={(e) => upd(setDisc, i, { pct: e.target.value })} /></td>
+                <td><button type="button" className="text-red-600 hover:underline" title="Hapus baris" onClick={() => del(setDisc, i)}>🗑</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div>
+        <div className="mb-1 flex items-center justify-between"><span className="text-sm font-medium">Alias nama → Customer ESB</span>
+          <button type="button" className="btn-ghost py-0.5 text-xs" onClick={() => setAlias((xs) => [...xs, { contains: '', customer: '' }])}>+ Baris</button></div>
+        <table className="w-full text-sm">
+          <thead><tr className="text-left text-xs text-slate-500"><th className="font-medium">Nama mengandung</th><th className="font-medium">→ Nama Customer ESB</th><th className="w-10" /></tr></thead>
+          <tbody>
+            {alias.length === 0 && <tr><td colSpan={3} className="py-1 text-xs text-slate-400">Belum ada — klik "+ Baris".</td></tr>}
+            {alias.map((r, i) => (
+              <tr key={i}>
+                <td className="pr-2"><input className="inp h-8" value={r.contains} placeholder="tip top" onChange={(e) => upd(setAlias, i, { contains: e.target.value })} /></td>
+                <td className="pr-2"><input className="inp h-8" value={r.customer} placeholder="PT. Tip Top" onChange={(e) => upd(setAlias, i, { customer: e.target.value })} /></td>
+                <td><button type="button" className="text-red-600 hover:underline" title="Hapus baris" onClick={() => del(setAlias, i)}>🗑</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <ErrorBox error={a.error} />
+      {saved && <p className="text-sm text-green-700">Tersimpan.</p>}
+      <button className="btn-primary" disabled={a.busy}>Simpan setelan ESB</button>
     </form>
   );
 }

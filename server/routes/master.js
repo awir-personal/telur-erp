@@ -150,13 +150,32 @@ module.exports = function masterRoutes(pool) {
       if (all.has(skey(req.cid, k))) out[k] = all.get(skey(req.cid, k));
     }
     if (!out.company_name) out.company_name = req.company.name;
+    // Setelan export ESB (JSON per perusahaan): diskon % per nama customer ESB + alias nama -> Customer ESB.
+    for (const k of ['esb_discounts', 'esb_aliases']) {
+      if (all.has(skey(req.cid, k))) { try { out[k] = JSON.parse(all.get(skey(req.cid, k))); } catch { /* abaikan nilai rusak */ } }
+    }
     if (all.has('last_backup_at')) out.last_backup_at = all.get('last_backup_at');
     res.json(out);
   });
+  // Bersihkan setelan ESB sebelum disimpan (tipe + rentang) — pola sama dgn cleanSettings app template.
+  const cleanDiscounts = (v) => {
+    const src = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+    const out = {};
+    for (const [name, pct] of Object.entries(src)) {
+      const nm = String(name || '').trim(); const p = Number(pct);
+      if (nm && Number.isFinite(p) && p >= 0 && p <= 100) out[nm] = p;
+    }
+    return out;
+  };
+  const cleanAliases = (v) => (Array.isArray(v) ? v : [])
+    .map((a) => ({ contains: String(a?.contains || '').trim(), customer: String(a?.customer || '').trim() }))
+    .filter((a) => a.contains && a.customer);
   r.put('/settings', requirePerm('pengaturan.update'), async (req, res) => {
     const allowed = {
       company_name: (v) => reqStr(v, 'Nama perusahaan', 120),
       company_address: (v) => optStr(v, 250) || '', company_phone: (v) => optStr(v, 60) || '',
+      esb_discounts: (v) => JSON.stringify(cleanDiscounts(v)),
+      esb_aliases: (v) => JSON.stringify(cleanAliases(v)),
     };
     for (const [k, fn] of Object.entries(allowed)) {
       if (req.body[k] == null) continue;
