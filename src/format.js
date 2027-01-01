@@ -31,6 +31,9 @@ export const addDays = (ymd, n) => {
   return d.toISOString().slice(0, 10);
 };
 export const firstOfMonth = () => today().slice(0, 8) + '01';
+export const firstOfYear = () => today().slice(0, 4) + '-01-01';
+// "2099-04" → "Apr 99" (header kolom bulanan).
+export const monthLabel = (key) => { const [y, m] = String(key).split('-'); return `${MON[Number(m) - 1]} ${y.slice(2)}`; };
 
 export const STATUS = {
   lunas: { label: 'Lunas', cls: 'bg-green-100 text-green-800' },

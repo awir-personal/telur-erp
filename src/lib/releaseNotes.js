@@ -1,6 +1,10 @@
 // Catatan versi — bahasa sederhana untuk dibaca user biasa (klik badge versi di pojok kiri-bawah).
 // ATURAN RILIS: tiap rilis, tambahkan SATU entri baru di PALING ATAS (terbaru dulu), 1–3 poin singkat & non-teknis.
 export const RELEASE_NOTES = [
+  { v: '5.18.0', d: '1 Jan 2027', notes: [
+    'Laba Rugi & Neraca kini punya pilihan tampilan Bulanan (kolom per bulan, lihat pergerakan tiap bulan) dan Tahunan (satu ringkasan).',
+    'Pilih satu rentang tanggal (mis. 1 Jan–31 Des), lalu ganti Bulanan/Tahunan sesuai kebutuhan.',
+  ] },
   { v: '5.17.0', d: '31 Des 2026', notes: [
     'Tombol "Muat ulang" + auto-refresh ringan — data yang diisi orang lain ikut tampil tanpa perlu buka ulang halaman.',
     'Auto-refresh ditahan saat Anda sedang mengedit atau memilih baris, supaya ketikan/pilihan tak tertimpa.',

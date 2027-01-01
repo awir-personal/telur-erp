@@ -433,3 +433,16 @@ test('productQtyRows: produk sama beda satuan = baris terpisah', () => {
   assert.equal(rows.find((r) => r.unit === 'kg').kg, 10);
   assert.equal(rows.find((r) => r.unit === 'peti').kg, 30); // 2 × 15
 });
+
+test('monthsInRange: pecah rentang per bulan kalender (dipotong ke batas)', () => {
+  const J = require('../server/journal');
+  assert.deepEqual(J.monthsInRange('2026-01-01', '2026-03-31').map((m) => m.key), ['2026-01', '2026-02', '2026-03']);
+  assert.deepEqual(J.monthsInRange('2026-01-15', '2026-02-10'), [
+    { key: '2026-01', from: '2026-01-15', to: '2026-01-31' },
+    { key: '2026-02', from: '2026-02-01', to: '2026-02-10' },
+  ]);
+  assert.deepEqual(J.monthsInRange('2023-12-01', '2024-02-29').map((m) => m.to), ['2023-12-31', '2024-01-31', '2024-02-29']); // lintas tahun + kabisat
+  assert.deepEqual(J.monthsInRange('2025-02-01', '2025-02-28').map((m) => m.to), ['2025-02-28']); // non-kabisat
+  assert.deepEqual(J.monthsInRange('2026-05-10', '2026-05-10'), [{ key: '2026-05', from: '2026-05-10', to: '2026-05-10' }]);
+  assert.deepEqual(J.monthsInRange('2026-03-01', '2026-01-01'), []); // from > to
+});

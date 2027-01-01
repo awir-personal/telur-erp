@@ -60,6 +60,9 @@ module.exports = function financeRoutes(pool) {
 
   r.get('/reports/profit-loss', R, async (req, res) => { const { from, to } = range(req.query); res.json(await J.profitLoss(pool, req.cid, from, to)); });
   r.get('/reports/balance-sheet', R, async (req, res) => res.json(await J.balanceSheet(pool, req.cid, req.query.as_of || todayWIB())));
+  // View bulanan: satu kolom per bulan dalam rentang (+ kolom total untuk laba rugi).
+  r.get('/reports/profit-loss-series', R, async (req, res) => { const { from, to } = range(req.query); res.json(await J.profitLossSeries(pool, req.cid, from, to)); });
+  r.get('/reports/balance-sheet-series', R, async (req, res) => { const { from, to } = range(req.query); res.json(await J.balanceSheetSeries(pool, req.cid, from, to)); });
 
   // Arus kas sederhana (metode langsung) dari mutasi rekening.
   r.get('/reports/cashflow', R, async (req, res) => {

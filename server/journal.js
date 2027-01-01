@@ -201,4 +201,36 @@ async function balanceSheet(db, cid, asOf) {
   return { asOf, assets, liabilities, equity, unknown, totalAssets, totalLiabilities: sum(liabilities), totalEquity: sum(equity), totalLE, difference: round2(totalAssets - totalLE), inventory: inv.items };
 }
 
-module.exports = { chartOfAccounts, buildEntries, inventoryValue, balances, profitLoss, balanceSheet, FIXED };
+// Pecah rentang [from,to] jadi sub-rentang per bulan kalender (dipotong ke batas rentang).
+// Dipakai laporan "view bulanan": satu kolom per bulan. Jumlah kolom bulanan = total (HPP tersambung).
+function daysInMonth(y, m) { return new Date(Date.UTC(y, m, 0)).getUTCDate(); }
+function monthsInRange(from, to) {
+  if (!from || !to || from > to) return [];
+  const out = [];
+  let y = +from.slice(0, 4), m = +from.slice(5, 7);
+  const eY = +to.slice(0, 4), eM = +to.slice(5, 7);
+  for (let guard = 0; (y < eY || (y === eY && m <= eM)) && guard < 1200; guard++) {
+    const mm = String(m).padStart(2, '0');
+    const first = `${y}-${mm}-01`;
+    const last = `${y}-${mm}-${String(daysInMonth(y, m)).padStart(2, '0')}`;
+    out.push({ key: `${y}-${mm}`, from: first < from ? from : first, to: last > to ? to : last });
+    m += 1; if (m > 12) { m = 1; y += 1; }
+  }
+  return out;
+}
+
+// Laba rugi per bulan + kolom total untuk seluruh rentang.
+async function profitLossSeries(db, cid, from, to) {
+  const months = [];
+  for (const mo of monthsInRange(from, to)) months.push({ key: mo.key, from: mo.from, to: mo.to, pl: await profitLoss(db, cid, mo.from, mo.to) });
+  return { from, to, months, total: await profitLoss(db, cid, from, to) };
+}
+
+// Neraca (posisi) per akhir bulan. Tidak ada kolom "total" — neraca titik waktu, tidak dijumlah.
+async function balanceSheetSeries(db, cid, from, to) {
+  const months = [];
+  for (const mo of monthsInRange(from, to)) months.push({ key: mo.key, asOf: mo.to, bs: await balanceSheet(db, cid, mo.to) });
+  return { from, to, months, total: await balanceSheet(db, cid, to) };
+}
+
+module.exports = { chartOfAccounts, buildEntries, inventoryValue, balances, profitLoss, balanceSheet, profitLossSeries, balanceSheetSeries, monthsInRange, FIXED };

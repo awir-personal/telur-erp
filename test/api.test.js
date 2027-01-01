@@ -584,6 +584,30 @@ test('v3 laporan keuangan: neraca seimbang, HPP periodik dengan nilai persediaan
   assert.ok(cf.rows.some((x) => x.label === 'Penerimaan dari customer'));
 });
 
+test('v5.18 laporan bulanan: kolom per bulan, jumlah = total; neraca per akhir bulan', async () => {
+  // Rentang Mar–Apr 2099 → 2 kolom bulan + kolom total. April berisi beli 2.5jt & jual (dari tes v3).
+  const pls = await ok(call('GET', '/reports/profit-loss-series?from=2099-03-01&to=2099-04-30', null, S.fin));
+  assert.deepEqual(pls.months.map((m) => m.key), ['2099-03', '2099-04']);
+  assert.equal(pls.months.find((m) => m.key === '2099-04').pl.purchases, 2500000);
+  // Jumlah tiap metrik per bulan = kolom total (HPP tersambung lewat persediaan awal/akhir).
+  for (const f of ['sales', 'salesAdj', 'netSales', 'hpp', 'gross', 'totalOther', 'totalExp', 'netIncome']) {
+    assert.equal(round2(pls.months.reduce((s, m) => s + m.pl[f], 0)), pls.total[f], `${f}: jumlah bulan != total`);
+  }
+  // Kolom total = panggilan profit-loss periode penuh.
+  const plTot = await ok(call('GET', '/reports/profit-loss?from=2099-03-01&to=2099-04-30', null, S.fin));
+  assert.equal(pls.total.netIncome, plTot.netIncome);
+
+  // Neraca per akhir bulan: 2 kolom, tiap bulan seimbang, kolom terakhir = neraca per 'to'.
+  const bss = await ok(call('GET', '/reports/balance-sheet-series?from=2099-03-01&to=2099-04-30', null, S.fin));
+  assert.deepEqual(bss.months.map((m) => m.key), ['2099-03', '2099-04']);
+  assert.deepEqual(bss.months.map((m) => m.asOf), ['2099-03-31', '2099-04-30']);
+  for (const m of bss.months) assert.equal(m.bs.difference, 0, `neraca ${m.key} tidak seimbang`);
+  const bsApr = await ok(call('GET', '/reports/balance-sheet?as_of=2099-04-30', null, S.fin));
+  assert.equal(bss.months.find((m) => m.key === '2099-04').bs.totalAssets, bsApr.totalAssets);
+
+  assert.equal((await call('GET', '/reports/profit-loss-series?from=2099-04-01&to=2099-04-30', null, S.admin)).status, 403); // admin tak berhak laporan
+});
+
 test('v4 multi-perusahaan: GTA punya pembukuan sendiri, data & laporan APG tidak berubah sedikit pun', async () => {
   const G = (m, p, b, tok = S.master) => callC(2, m, p, b, tok);
   const cos = await ok(call('GET', '/companies', null, S.fin));

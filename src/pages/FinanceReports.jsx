@@ -5,17 +5,44 @@ import { del, get, post, qs } from '../api';
 import { ErrorBox, Field, Modal, NumInput, useAction, useAuth, useLoad } from '../components/ui';
 import { useConfirm } from '../lib/confirm';
 import { downloadXlsx, xlDate } from '../lib/excel';
-import { firstOfMonth, qty, rp, tgl, today } from '../format';
+import { firstOfMonth, firstOfYear, monthLabel, qty, rp, tgl, today } from '../format';
 
-function Range({ v, set, single }) {
+function Range({ v, set, single, mode, setMode }) {
+  const showFrom = !single || (setMode && mode === 'bulanan');
   return (
     <div className="no-print mb-3 flex flex-wrap items-end gap-2">
-      {!single && <label><span className="lbl">Dari</span><input type="date" className="inp" value={v.from} onChange={(e) => set({ ...v, from: e.target.value })} /></label>}
-      <label><span className="lbl">{single ? 'Per tanggal' : 'Sampai'}</span><input type="date" className="inp" value={v.to} onChange={(e) => set({ ...v, to: e.target.value })} /></label>
+      {showFrom && <label><span className="lbl">Dari</span><input type="date" className="inp" value={v.from} onChange={(e) => set({ ...v, from: e.target.value })} /></label>}
+      <label><span className="lbl">{single && mode === 'tahunan' ? 'Per tanggal' : 'Sampai'}</span><input type="date" className="inp" value={v.to} onChange={(e) => set({ ...v, to: e.target.value })} /></label>
+      {setMode && (
+        <div className="inline-flex overflow-hidden rounded border border-slate-300 text-sm">
+          {['bulanan', 'tahunan'].map((mo) => (
+            <button key={mo} type="button" onClick={() => setMode(mo)}
+              className={`px-3 py-1 capitalize ${mode === mo ? 'bg-brand-500 font-semibold text-white' : 'bg-white text-slate-600'}`}>{mo}</button>
+          ))}
+        </div>
+      )}
       <button className="btn-ghost" onClick={() => window.print()}>🖨 Cetak</button>
     </div>
   );
 }
+
+// Baris laporan berkolom: label + satu sel nilai per kolom (bulan + total).
+function MRow({ label, cols, get, bold, indent, neg, border }) {
+  return (
+    <tr className={border ? 'border-t-2 border-slate-400' : 'border-t border-slate-200'}>
+      <td className={`sticky left-0 z-10 whitespace-nowrap bg-white py-1 pr-3 ${indent ? 'pl-6' : ''} ${bold ? 'font-semibold' : ''}`}>{label}</td>
+      {cols.map((c) => { const v = get(c); return (
+        <td key={c.key} className={`whitespace-nowrap px-3 py-1 text-right tabular-nums ${bold || c.total ? 'font-bold' : ''} ${v < 0 ? 'text-red-600' : ''}`}>{neg && v ? `(${rp(Math.abs(v))})` : rp(v)}</td>
+      ); })}
+    </tr>
+  );
+}
+const ColHead = ({ cols }) => (
+  <tr className="border-b-2 border-slate-400 text-right text-xs text-slate-500">
+    <th className="sticky left-0 z-10 bg-white" />
+    {cols.map((c) => <th key={c.key} className={`whitespace-nowrap px-3 pb-1 ${c.total ? 'font-bold text-slate-700' : ''}`}>{c.label}</th>)}
+  </tr>
+);
 const Line = ({ label, value, bold, indent, neg, border }) => (
   <tr className={border ? 'border-t-2 border-slate-400' : 'border-t border-slate-200'}>
     <td className={`py-1 ${indent ? 'pl-6' : ''} ${bold ? 'font-semibold' : ''}`}>{label}</td>
@@ -23,16 +50,33 @@ const Line = ({ label, value, bold, indent, neg, border }) => (
   </tr>
 );
 
+// Kotak kontrol HPP + peringatan stok negatif (dipakai tahunan & kolom total bulanan).
+function PLControl({ d }) {
+  return (
+    <>
+      <div className={`mt-4 rounded p-2 text-xs ${Math.abs(d.control.difference) > Math.max(1, d.hpp * 0.02) ? 'bg-amber-50 text-amber-800' : 'bg-slate-50 text-slate-600'}`}>
+        <b>Kontrol HPP:</b> periodik {rp(d.hpp)} vs dari harga beli yang diketik di invoice {rp(d.control.hppTyped)}
+        {d.control.linesWithoutCost > 0 && <> ({d.control.linesWithoutCost} dari {d.control.lines} baris tanpa harga beli)</>} → selisih <b>{rp(d.control.difference)}</b>.
+        {' '}Selisih besar bisa berarti ada harga beli yang salah ketik, susut/retur yang belum dicatat, atau stok fisik berbeda dari hitungan sistem.
+      </div>
+      {d.inventory.some((x) => x.negative) && (
+        <p className="mt-2 text-xs text-amber-700">⚠ Ada barang dengan stok negatif (penjualan &gt; pembelian tercatat), dinilai 0: {d.inventory.filter((x) => x.negative).map((x) => `${x.item} ${qty(x.qty)} ${x.unit}`).join(', ')}. Biasanya karena nota pembelian belum diinput.</p>
+      )}
+    </>
+  );
+}
+
 export function ProfitLoss() {
-  const [v, set] = useState({ from: firstOfMonth(), to: today() });
-  const r = useLoad(() => get('/reports/profit-loss' + qs(v)), [v.from, v.to]);
+  const [mode, setMode] = useState('bulanan');
+  const [v, set] = useState({ from: firstOfYear(), to: today() });
+  const r = useLoad(() => get((mode === 'tahunan' ? '/reports/profit-loss' : '/reports/profit-loss-series') + qs(v)), [v.from, v.to, mode]);
   const d = r.data;
   return (
-    <div className="max-w-3xl">
-      <Range v={v} set={set} />
+    <div className={mode === 'tahunan' ? 'max-w-3xl' : ''}>
+      <Range v={v} set={set} mode={mode} setMode={setMode} />
       <ErrorBox error={r.error} />
-      {d && (
-        <div className="card">
+      {d && mode === 'tahunan' && !d.months && (
+        <div className="card max-w-3xl">
           <h3 className="mb-2 text-center font-semibold">Laba Rugi {tgl(d.from)} – {tgl(d.to)}</h3>
           <table className="w-full text-sm"><tbody>
             <Line label="Penjualan" value={d.sales} />
@@ -49,30 +93,56 @@ export function ProfitLoss() {
             <Line label="Total biaya" value={d.totalExp} neg />
             <Line label="LABA (RUGI) BERSIH" value={d.netIncome} bold border />
           </tbody></table>
-          <div className={`mt-4 rounded p-2 text-xs ${Math.abs(d.control.difference) > Math.max(1, d.hpp * 0.02) ? 'bg-amber-50 text-amber-800' : 'bg-slate-50 text-slate-600'}`}>
-            <b>Kontrol HPP:</b> periodik {rp(d.hpp)} vs dari harga beli yang diketik di invoice {rp(d.control.hppTyped)}
-            {d.control.linesWithoutCost > 0 && <> ({d.control.linesWithoutCost} dari {d.control.lines} baris tanpa harga beli)</>} → selisih <b>{rp(d.control.difference)}</b>.
-            {' '}Selisih besar bisa berarti ada harga beli yang salah ketik, susut/retur yang belum dicatat, atau stok fisik berbeda dari hitungan sistem.
-          </div>
-          {d.inventory.some((x) => x.negative) && (
-            <p className="mt-2 text-xs text-amber-700">⚠ Ada barang dengan stok negatif (penjualan &gt; pembelian tercatat), dinilai 0: {d.inventory.filter((x) => x.negative).map((x) => `${x.item} ${qty(x.qty)} ${x.unit}`).join(', ')}. Biasanya karena nota pembelian belum diinput.</p>
-          )}
+          <PLControl d={d} />
         </div>
       )}
+      {d && mode === 'bulanan' && d.months && (() => {
+        const cols = [...d.months.map((mo) => ({ key: mo.key, label: monthLabel(mo.key), pl: mo.pl })), { key: 'total', label: 'Total', total: true, pl: d.total }];
+        const amt = (list, code) => (c) => (c.pl[list].find((x) => x.code === code)?.amount) || 0;
+        return (
+          <div className="card">
+            <h3 className="mb-2 text-center font-semibold">Laba Rugi per bulan · {tgl(d.from)} – {tgl(d.to)}</h3>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-max text-sm">
+                <thead><ColHead cols={cols} /></thead>
+                <tbody>
+                  <MRow label="Penjualan" cols={cols} get={(c) => c.pl.sales} />
+                  <MRow label="Retur, potongan & pembulatan" cols={cols} get={(c) => c.pl.salesAdj} indent neg />
+                  <MRow label="Penjualan bersih" cols={cols} get={(c) => c.pl.netSales} bold />
+                  <MRow label="Persediaan awal" cols={cols} get={(c) => c.pl.invStart} indent />
+                  <MRow label="Pembelian" cols={cols} get={(c) => c.pl.purchases} indent />
+                  <MRow label="Retur, potongan & pembulatan beli" cols={cols} get={(c) => c.pl.purchAdj} indent neg />
+                  <MRow label="Persediaan akhir" cols={cols} get={(c) => c.pl.invEnd} indent neg />
+                  <MRow label="HPP (periodik)" cols={cols} get={(c) => c.pl.hpp} bold neg />
+                  <MRow label="Laba kotor" cols={cols} get={(c) => c.pl.gross} bold border />
+                  {d.total.otherIncome.map((x) => <MRow key={x.code} label={x.name} cols={cols} get={amt('otherIncome', x.code)} indent />)}
+                  {d.total.expenses.map((x) => <MRow key={x.code} label={x.name} cols={cols} get={amt('expenses', x.code)} indent neg />)}
+                  <MRow label="Total biaya" cols={cols} get={(c) => c.pl.totalExp} neg />
+                  <MRow label="LABA (RUGI) BERSIH" cols={cols} get={(c) => c.pl.netIncome} bold border />
+                </tbody>
+              </table>
+            </div>
+            <PLControl d={d.total} />
+            <p className="mt-2 text-xs text-slate-500">Kolom <b>Total</b> = seluruh rentang. Jumlah kolom bulan = Total (HPP tiap bulan memakai persediaan akhir bulan sebelumnya).</p>
+          </div>
+        );
+      })()}
     </div>
   );
 }
 
 export function BalanceSheet() {
-  const [v, set] = useState({ to: today() });
-  const r = useLoad(() => get('/reports/balance-sheet' + qs({ as_of: v.to })), [v.to]);
+  const [mode, setMode] = useState('bulanan');
+  const [v, set] = useState({ from: firstOfYear(), to: today() });
+  const r = useLoad(() => get(mode === 'tahunan' ? '/reports/balance-sheet' + qs({ as_of: v.to }) : '/reports/balance-sheet-series' + qs(v)), [v.from, v.to, mode]);
   const d = r.data;
   return (
-    <div className="max-w-4xl">
-      <Range v={v} set={set} single />
+    <div className={mode === 'tahunan' ? 'max-w-4xl' : ''}>
+      <Range v={v} set={set} single mode={mode} setMode={setMode} />
+      {mode === 'tahunan' && <p className="no-print -mt-1 mb-2 text-xs text-slate-500">Neraca tahunan = saldo per tanggal yang dipilih di "Per tanggal".</p>}
       <ErrorBox error={r.error} />
-      {d && (
-        <div className="card">
+      {d && mode === 'tahunan' && !d.months && (
+        <div className="card max-w-4xl">
           <h3 className="mb-2 text-center font-semibold">Neraca per {tgl(d.asOf)}</h3>
           <div className="grid items-start gap-6 md:grid-cols-2">
             <table className="w-full text-sm"><tbody>
@@ -94,6 +164,36 @@ export function BalanceSheet() {
           <p className="mt-1 text-xs text-slate-500">Persediaan = sisa qty (pembelian − penjualan) × harga beli rata-rata 60 hari terakhir. "Kas/Bank belum ditentukan" = pembayaran yang rekeningnya belum dipilih.</p>
         </div>
       )}
+      {d && mode === 'bulanan' && d.months && (() => {
+        const cols = d.months.map((mo) => ({ key: mo.key, label: monthLabel(mo.key), bs: mo.bs }));
+        const sect = (sk) => { const m = new Map(); [...d.months.map((mo) => mo.bs), d.total].forEach((bs) => bs[sk].forEach((l) => { if (!m.has(l.code)) m.set(l.code, l.name); })); return [...m].map(([code, name]) => ({ code, name })); };
+        const assetRows = [...sect('assets'), ...sect('unknown')];
+        const bsAmt = (code) => (c) => { for (const l of [...c.bs.assets, ...c.bs.unknown, ...c.bs.liabilities, ...c.bs.equity]) if (l.code === code) return l.amount; return 0; };
+        return (
+          <div className="card">
+            <h3 className="mb-2 text-center font-semibold">Neraca per akhir bulan · {tgl(d.from)} – {tgl(d.to)}</h3>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-max text-sm">
+                <thead><ColHead cols={cols} /></thead>
+                <tbody>
+                  <tr><td className="pt-2 font-semibold" colSpan={cols.length + 1}>ASET</td></tr>
+                  {assetRows.map((x) => <MRow key={x.code} label={x.name} cols={cols} get={bsAmt(x.code)} indent />)}
+                  <MRow label="Total aset" cols={cols} get={(c) => c.bs.totalAssets} bold border />
+                  <tr><td className="pt-3 font-semibold" colSpan={cols.length + 1}>KEWAJIBAN</td></tr>
+                  {sect('liabilities').map((x) => <MRow key={x.code} label={x.name} cols={cols} get={bsAmt(x.code)} indent />)}
+                  <MRow label="Total kewajiban" cols={cols} get={(c) => c.bs.totalLiabilities} bold />
+                  <tr><td className="pt-3 font-semibold" colSpan={cols.length + 1}>EKUITAS</td></tr>
+                  {sect('equity').map((x) => <MRow key={x.code} label={x.name} cols={cols} get={bsAmt(x.code)} indent />)}
+                  <MRow label="Total ekuitas" cols={cols} get={(c) => c.bs.totalEquity} bold />
+                  <MRow label="Total kewajiban + ekuitas" cols={cols} get={(c) => c.bs.totalLE} bold border />
+                </tbody>
+              </table>
+            </div>
+            <p className={`mt-3 text-center text-sm font-semibold ${cols.some((c) => c.bs.difference) ? 'text-red-600' : 'text-green-700'}`}>{cols.some((c) => c.bs.difference) ? '⚠ Ada bulan yang tidak seimbang' : '✓ Semua bulan seimbang'}</p>
+            <p className="mt-1 text-xs text-slate-500">Tiap kolom = saldo per tanggal terakhir bulan itu (bulan terakhir = tanggal "Sampai"). Persediaan = sisa qty × harga beli rata-rata 60 hari terakhir.</p>
+          </div>
+        );
+      })()}
     </div>
   );
 }
